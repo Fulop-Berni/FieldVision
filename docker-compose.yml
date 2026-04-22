@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-fieldvision}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-fieldvision}
+      POSTGRES_DB: ${DATABASE_NAME:-fieldvision}
+    ports:
+      - "${DATABASE_PORT:-5432}:5432"
+    volumes:
+      - fieldvision_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fieldvision -d fieldvision']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${DATABASE_USER:-fieldvision}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-fieldvision}
+      DATABASE_NAME: ${DATABASE_NAME:-fieldvision}
+      PORT: ${PORT:-3000}
+    ports:
+      - '${PORT:-3000}:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3000}
+    ports:
+      - '${WEB_PORT:-8080}:80'
+    depends_on:
+      - api
+
+volumes:
+  fieldvision_pg:
