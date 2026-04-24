@@ -36,6 +36,13 @@ export function stereo70ToLatLng(e: number, n: number): [number, number] {
   return [lat, lng]
 }
 
+/** WGS84 (Leaflet: lat, lng) → Stereo 70 E, N méter */
+export function latLngToStereo70(lat: number, lng: number): [number, number] {
+  ensureEPSG3844()
+  const [e, n] = proj4('EPSG:4326', 'EPSG:3844', [lng, lat])
+  return [e, n]
+}
+
 export function stereo70RingToLatLngs(ring: [number, number][]): [number, number][] {
   return ring.map(([e, n]) => stereo70ToLatLng(e, n))
 }

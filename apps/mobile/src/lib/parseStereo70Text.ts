@@ -8,6 +8,16 @@ export function parseStereoNumber(raw: string): number | null {
   let s = raw.trim().replace(/\u00a0/g, '')
   if (!s) return null
 
+  // OCR elvesz tizedespontot: 9 jegy „431532226” → 431532.226 (m); 8 jegyűnél nem találgatunk
+  if (
+    s.length === 9 &&
+    /^\d{9}$/.test(s) &&
+    (s.startsWith('4') || s.startsWith('5'))
+  ) {
+    const p = Number.parseInt(s.slice(0, 3), 10)
+    if (p >= 200 && p < 800) s = s.slice(0, -3) + '.' + s.slice(-3)
+  }
+
   const comma = s.includes(',')
   const dot = s.includes('.')
 

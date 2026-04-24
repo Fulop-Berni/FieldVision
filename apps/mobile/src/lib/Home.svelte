@@ -7,11 +7,11 @@
       <p class="eyebrow">FieldVision</p>
       <h1>Mezőgazdasági földek áttekintése</h1>
       <p class="lead">
-        Több parcella megjelenítése a térképen — koordináták megadásával vagy okmány / szöveges fájl
-        feltöltésével (Stereo 70, Carte Funciară).
+        Parcella hozzáadása: beírva, fájlból / képről (OCR), vagy térképen berajzolva — utána
+        a határ a térképen (Stereo 70, Carte Funciară).
       </p>
       <p class="cta-line">
-        <a class="cta" href="#/map">Ugrás a térképre</a>
+        <a class="cta" href="#/map">Parcella hozzáadása</a>
       </p>
     </div>
   </div>

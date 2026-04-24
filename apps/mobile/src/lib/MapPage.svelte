@@ -5,12 +5,13 @@
   import iconUrl from 'leaflet/dist/images/marker-icon.png'
   import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png'
   import shadowUrl from 'leaflet/dist/images/marker-shadow.png'
-  import { checkStereo70Bounds, stereo70RingToLatLngs } from './crs/stereo70'
+  import { checkStereo70Bounds, latLngToStereo70, stereo70RingToLatLngs } from './crs/stereo70'
   import { parseStereo70MultiText, parseStereoNumber } from './parseStereo70Text'
   import {
     createEmptySegmentRow,
     segmentLengthM,
     segmentRowsToRing,
+    stereoRingToSegmentRows,
     tryParseSegmentRowsFromText,
     type SegmentRowData,
   } from './segmentTable'
@@ -30,57 +31,43 @@
 431686.918 544556.046
 431548.951 544692.074`
 
-  type ParcelBlock = { id: string; rows: SegmentRowData[]; photoDataUrl: string | null }
+  type ParcelBlock = { id: string; rows: SegmentRowData[]; photoDataUrls: [string | null, string | null] }
 
   function newParcelId(): string {
     return `p-${Math.random().toString(36).slice(2, 11)}`
   }
 
-  const initialSampleRows: SegmentRowData[] = [
-    {
-      punctInceput: '1',
-      startE: '431532.226',
-      startN: '544683.127',
-      punctSfarsit: '2',
-      endE: '431669.45',
-      endN: '544547.832',
-    },
-    {
-      punctInceput: '2',
-      startE: '431669.45',
-      startN: '544547.832',
-      punctSfarsit: '3',
-      endE: '431686.918',
-      endN: '544556.046',
-    },
-    {
-      punctInceput: '3',
-      startE: '431686.918',
-      startN: '544556.046',
-      punctSfarsit: '4',
-      endE: '431548.951',
-      endN: '544692.074',
-    },
-    {
-      punctInceput: '4',
-      startE: '431548.951',
-      startN: '544692.074',
-      punctSfarsit: '1',
-      endE: '431532.226',
-      endN: '544683.127',
-    },
-  ]
-
   let container: HTMLDivElement | undefined = $state()
   let map: L.Map | undefined
   let parcelLayer: L.LayerGroup | undefined
+  let drawOverlayGroup: L.LayerGroup | undefined
   let coordText = $state(PLACEHOLDER)
   let error = $state<string | null>(null)
-  let inputMode = $state<'coords' | 'file'>('coords')
+  let isMobile = $state(false)
+  let mobileTab = $state<'fields' | 'map'>('fields')
+  let inputMode = $state<'coords' | 'file' | 'draw'>('coords')
+  let drawActive = $state(false)
+  let drawMapPan = $state(false)
+  let drawLatLngs = $state<{ lat: number; lng: number }[]>([])
+  let ocrBusy = $state(false)
+  let ocrInFlight = 0
+
+  function beginOcrSession(): void {
+    ocrInFlight += 1
+    ocrBusy = true
+  }
+  function endOcrSession(): void {
+    ocrInFlight = Math.max(0, ocrInFlight - 1)
+    ocrBusy = ocrInFlight > 0
+  }
   /** Táblázat (Lungime segmente) vagy nyers E/N lista */
   let coordSubMode = $state<'table' | 'raw'>('table')
   let parcelBlocks = $state<ParcelBlock[]>([
-    { id: newParcelId(), rows: initialSampleRows.map((r) => ({ ...r })), photoDataUrl: null },
+    {
+      id: newParcelId(),
+      rows: [createEmptySegmentRow(), createEmptySegmentRow(), createEmptySegmentRow(), createEmptySegmentRow()],
+      photoDataUrls: [null, null],
+    },
   ])
 
   const PARCEL_COLORS = [
@@ -102,7 +89,7 @@
 
   function drawRingsOnMap(
     rings: [number, number][][],
-    parcelPhotos?: (string | null)[],
+    parcelPhotoGroups?: [string | null, string | null][],
   ): void {
     if (!map || !parcelLayer) return
     const layerGroup = parcelLayer
@@ -117,11 +104,17 @@
         fillColor: c.fill,
         fillOpacity: 0.42,
       }).addTo(layerGroup)
-      const photo = parcelPhotos?.[i] ?? null
+      const group = parcelPhotoGroups?.[i] ?? [null, null]
       let popupHtml = `<strong>Parcella ${i + 1}</strong><br>Stereo 70 → WGS84`
-      if (photo) {
-        popupHtml += `<br><img src="${photo.replace(/"/g, '&quot;')}" alt="" style="max-width:min(240px,85vw);max-height:180px;border-radius:10px;margin-top:8px;display:block;object-fit:contain;"/>`
-      }
+      const imgStyle =
+        'max-width:min(240px,85vw);max-height:180px;border-radius:10px;margin-top:8px;display:block;object-fit:contain;'
+      group.forEach((photo, pageIdx) => {
+        if (photo) {
+          const pageLabel = pageIdx === 0 ? '1. lap' : '2. lap'
+          const esc = photo.replace(/"/g, '&quot;')
+          popupHtml += `<br><span style="font-size:0.75rem;opacity:0.85">${pageLabel}</span><br><img src="${esc}" alt="${pageLabel}" style="${imgStyle}"/>`
+        }
+      })
       poly.bindPopup(popupHtml)
       bounds.push(poly.getBounds())
     })
@@ -170,7 +163,7 @@
     }
     drawRingsOnMap(
       rings,
-      parcelBlocks.map((b) => b.photoDataUrl),
+      parcelBlocks.map((b) => b.photoDataUrls),
     )
   }
 
@@ -183,19 +176,21 @@
   function addParcel(): void {
     parcelBlocks = [
       ...parcelBlocks,
-      { id: newParcelId(), rows: [createEmptySegmentRow(), createEmptySegmentRow()], photoDataUrl: null },
+      { id: newParcelId(), rows: [createEmptySegmentRow(), createEmptySegmentRow()], photoDataUrls: [null, null] },
     ]
   }
 
-  function setParcelPhoto(blockIndex: number, dataUrl: string | null): void {
+  function setParcelPhoto(blockIndex: number, slot: 0 | 1, dataUrl: string | null): void {
     const b = parcelBlocks[blockIndex]
     if (!b) return
     const next = [...parcelBlocks]
-    next[blockIndex] = { ...b, photoDataUrl: dataUrl }
+    const photos: [string | null, string | null] = [...b.photoDataUrls]
+    photos[slot] = dataUrl
+    next[blockIndex] = { ...b, photoDataUrls: photos }
     parcelBlocks = next
   }
 
-  function onParcelPhotoPick(blockIndex: number, ev: Event): void {
+  function onParcelPhotoPick(blockIndex: number, slot: 0 | 1, ev: Event): void {
     const input = ev.currentTarget as HTMLInputElement
     const file = input.files?.[0]
     if (!file) return
@@ -214,7 +209,10 @@
     const reader = new FileReader()
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : null
-      if (dataUrl) setParcelPhoto(blockIndex, dataUrl)
+      if (dataUrl) {
+        setParcelPhoto(blockIndex, slot, dataUrl)
+        void runOcrOnParcelAfterPhoto(blockIndex, slot, dataUrl, file)
+      }
     }
     reader.onerror = () => {
       error = 'A kép nem olvasható.'
@@ -249,10 +247,118 @@
     error = null
     const parsed = tryParseSegmentRowsFromText(text)
     if (parsed && parsed.length > 0) {
-      parcelBlocks = [{ id: newParcelId(), rows: parsed.map((r) => ({ ...r })), photoDataUrl: null }]
+      parcelBlocks = [{ id: newParcelId(), rows: parsed.map((r) => ({ ...r })), photoDataUrls: [null, null] }]
       coordSubMode = 'table'
     } else {
       coordSubMode = 'raw'
+      inputMode = 'coords'
+    }
+  }
+
+  /** 1. és 2. lap OCR; az épp feltöltött fájlt közvetlenül, a másik slotot a már beállított data URL alapján. */
+  async function ocrParcelImageSlots(
+    urls: [string | null, string | null],
+    preferFile: { slot: 0 | 1; file: File } | null,
+  ): Promise<string> {
+    const { createWorker } = await import('tesseract.js')
+    const w = await createWorker(['ron', 'eng'])
+    const parts: string[] = []
+    try {
+      for (const slot of [0, 1] as const) {
+        const u = urls[slot]
+        if (!u) continue
+        if (preferFile && preferFile.slot === slot) {
+          const {
+            data: { text },
+          } = await w.recognize(preferFile.file)
+          if (text) parts.push(text)
+        } else {
+          const img = new Image()
+          img.src = u
+          await new Promise<void>((res, rej) => {
+            img.onload = () => res()
+            img.onerror = () => rej(new Error('img'))
+          })
+          const {
+            data: { text },
+          } = await w.recognize(img)
+          if (text) parts.push(text)
+        }
+      }
+    } finally {
+      await w.terminate()
+    }
+    return parts.join('\n\n')
+  }
+
+  async function runOcrOnParcelAfterPhoto(
+    blockIndex: number,
+    slot: 0 | 1,
+    newDataUrl: string,
+    file: File,
+  ): Promise<void> {
+    beginOcrSession()
+    error = null
+    try {
+      const b = parcelBlocks[blockIndex]
+      if (!b) return
+      const merged: [string | null, string | null] = [b.photoDataUrls[0], b.photoDataUrls[1]]
+      merged[slot] = newDataUrl
+      if (!merged[0] && !merged[1]) return
+      const urlsSnapshot: [string | null, string | null] = [merged[0], merged[1]]
+      const raw = await ocrParcelImageSlots(merged, { slot, file })
+      const t = raw?.trim() ?? ''
+      const curB = parcelBlocks[blockIndex]
+      if (!curB) return
+      if (curB.photoDataUrls[0] !== urlsSnapshot[0] || curB.photoDataUrls[1] !== urlsSnapshot[1]) {
+        return
+      }
+      if (!t) {
+        error =
+          'Nem sikerült szöveget felismerni az okmányképen. Próbálj élesebb képet vagy tölts fel .txt / .csv exportot a „Dokumentum / kép” módban.'
+        return
+      }
+      const parsed = tryParseSegmentRowsFromText(t)
+      if (parsed && parsed.length > 0) {
+        const next = [...parcelBlocks]
+        const cur = next[blockIndex]
+        if (cur) {
+          next[blockIndex] = { ...cur, rows: parsed.map((r) => ({ ...r })) }
+          parcelBlocks = next
+        }
+        coordSubMode = 'table'
+      } else {
+        error =
+          'A felismert szövegből nem sikerült szegmenssorokat kinyerni (6 oszlop: punct început, X, Y, punct sfârșit, X, Y). Ellenőrizd a fotó minőségét, vagy írd be a táblát kézzel.'
+      }
+    } catch {
+      error = 'Az okmány-OCR futtatása sikertelen — próbáld újra.'
+    } finally {
+      endOcrSession()
+    }
+  }
+
+  async function recognizeImageFile(file: File): Promise<void> {
+    beginOcrSession()
+    error = null
+    try {
+      const { createWorker } = await import('tesseract.js')
+      const w = await createWorker(['ron', 'eng'])
+      const {
+        data: { text },
+      } = await w.recognize(file)
+      await w.terminate()
+      const t = text?.trim() ?? ''
+      if (!t) {
+        error =
+          'Nem sikerült szöveget felismerni a képen. Próbálj élesebb fotót, nagyobb kontrasztot, vagy tölts fel szöveges (.txt/.csv) exportot.'
+        return
+      }
+      applyFileContent(t)
+    } catch {
+      error = 'Az OCR futtatása sikertelen — próbáld újra vagy használj szöveges fájlt.'
+    } finally {
+      endOcrSession()
     }
   }
 
@@ -260,6 +366,17 @@
     const input = ev.currentTarget as HTMLInputElement
     const file = input.files?.[0]
     if (!file) return
+    if (file.type.startsWith('image/')) {
+      const maxBytes = 12 * 1024 * 1024
+      if (file.size > maxBytes) {
+        error = 'A kép legfeljebb 12 MB lehet (OCR).'
+        input.value = ''
+        return
+      }
+      void recognizeImageFile(file)
+      input.value = ''
+      return
+    }
     const reader = new FileReader()
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : ''
@@ -272,43 +389,171 @@
     input.value = ''
   }
 
+  function goToMapDraw(): void {
+    error = null
+    drawActive = true
+    drawMapPan = false
+    drawLatLngs = []
+    if (isMobile) mobileTab = 'map'
+    queueMicrotask(() => map?.invalidateSize())
+  }
+
+  function cancelDraw(): void {
+    drawActive = false
+    drawMapPan = false
+    drawLatLngs = []
+    drawOverlayGroup?.clearLayers()
+    if (map) {
+      map.dragging.enable()
+      map.doubleClickZoom.enable()
+    }
+  }
+
+  function undoDrawPoint(): void {
+    if (drawLatLngs.length === 0) return
+    drawLatLngs = drawLatLngs.slice(0, -1)
+  }
+
+  function finishDrawPolygon(): void {
+    error = null
+    if (drawLatLngs.length < 3) {
+      error = 'Legalább 3 pont kell a poligonhoz.'
+      return
+    }
+    const ring: [number, number][] = drawLatLngs.map((p) => latLngToStereo70(p.lat, p.lng))
+    for (const [e, n] of ring) {
+      const b = checkStereo70Bounds(e, n)
+      if (b) {
+        error =
+          b +
+          ' — a rajzolt terület nem esik a ROM Stereo 70 tartományába. Nagyíts Romániára, vagy ellenőrizd a koordinátákat.'
+        return
+      }
+    }
+    const rows = stereoRingToSegmentRows(ring)
+    if (rows.length === 0) {
+      error = 'A poligon nem alakítható táblázattá.'
+      return
+    }
+    parcelBlocks = [...parcelBlocks, { id: newParcelId(), rows, photoDataUrls: [null, null] }]
+    coordSubMode = 'table'
+    inputMode = 'coords'
+    cancelDraw()
+    if (isMobile) mobileTab = 'fields'
+    drawAll()
+  }
+
+  $effect(() => {
+    if (!map || !drawActive || drawMapPan) return
+    const m = map
+    const onClick = (e: L.LeafletMouseEvent) => {
+      drawLatLngs = [...drawLatLngs, { lat: e.latlng.lat, lng: e.latlng.lng }]
+    }
+    m.on('click', onClick)
+    return () => {
+      m.off('click', onClick)
+    }
+  })
+
+  $effect(() => {
+    if (!map || !drawOverlayGroup) return
+    drawOverlayGroup.clearLayers()
+    if (!drawActive || drawLatLngs.length === 0) return
+    for (const p of drawLatLngs) {
+      L.circleMarker([p.lat, p.lng], {
+        radius: 7,
+        color: '#1b4332',
+        weight: 2,
+        fillColor: '#95d5b2',
+        fillOpacity: 0.95,
+      }).addTo(drawOverlayGroup)
+    }
+    if (drawLatLngs.length >= 2) {
+      const latlngs = drawLatLngs.map((p) => [p.lat, p.lng] as [number, number])
+      L.polyline(latlngs, { color: '#1b4332', weight: 3, dashArray: '8 6' }).addTo(drawOverlayGroup)
+    }
+  })
+
+  $effect(() => {
+    if (!map) return
+    if (drawActive && !drawMapPan) {
+      map.dragging.disable()
+      map.doubleClickZoom.disable()
+    } else {
+      map.dragging.enable()
+      map.doubleClickZoom.enable()
+    }
+  })
+
+  $effect(() => {
+    if (!map) return
+    if (!isMobile || mobileTab === 'map') {
+      const id = requestAnimationFrame(() => map?.invalidateSize())
+      const t = window.setTimeout(() => map?.invalidateSize(), 220)
+      return () => {
+        cancelAnimationFrame(id)
+        clearTimeout(t)
+      }
+    }
+  })
+
   onMount(() => {
-    if (!container) return
-    map = L.map(container, { zoomControl: true }).setView(ISTVANHAZA, VILLAGE_ZOOM)
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(map)
-    L.marker(ISTVANHAZA)
-      .addTo(map)
-      .bindPopup('<strong>Istvánháza</strong><br>Maros megye (Mureș)')
-    parcelLayer = L.layerGroup().addTo(map)
+    const mq = window.matchMedia('(max-width: 767px)')
+    const syncMobile = () => {
+      isMobile = mq.matches
+    }
+    syncMobile()
+    mq.addEventListener('change', syncMobile)
+
+    if (container) {
+      map = L.map(container, { zoomControl: true }).setView(ISTVANHAZA, VILLAGE_ZOOM)
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        maxZoom: 19,
+      }).addTo(map)
+      L.marker(ISTVANHAZA)
+        .addTo(map)
+        .bindPopup('<strong>Istvánháza</strong><br>Maros megye (Mureș)')
+      parcelLayer = L.layerGroup().addTo(map)
+      drawOverlayGroup = L.layerGroup().addTo(map)
+    }
+
+    return () => mq.removeEventListener('change', syncMobile)
   })
 
   onDestroy(() => {
     map?.remove()
     map = undefined
     parcelLayer = undefined
+    drawOverlayGroup = undefined
   })
 </script>
 
-<div class="map-shell">
-  <div class="map-panel agri-panel">
+<div
+  class="map-shell"
+  class:shell-mobile-fields={isMobile && mobileTab === 'fields'}
+  class:shell-mobile-map={isMobile && mobileTab === 'map'}
+>
+  <div
+    class="map-panel agri-panel"
+    class:panel-hidden-mobile={isMobile && mobileTab === 'map'}
+  >
     <div class="agri-panel-inner">
       <header class="agri-header">
         <span class="agri-leaf" aria-hidden="true">🌾</span>
         <div>
-          <h2 class="agri-title">Parcella adatok</h2>
+          <h2 class="agri-title">Parcella hozzáadása</h2>
           <p class="map-hint map-hint-title agri-sub">
-            OpenStreetMap — <strong>Istvánháza</strong> (Maros megye). A Carte Funciară
-            <strong>Lungime segmente</strong> táblázatának megfelelően: minden oszlop külön mező. Stereo 70 (E/N, X/Y).
+            OpenStreetMap — <strong>Istvánháza</strong> (Maros megye). <strong>Stereo 70</strong> (E/N). A 6 oszlopos
+            <strong>Lungime segmente</strong> táblázatnak megfelelően is megadhatod a határt, vagy képről / rajzból pótolod.
+            Több mint 4 pontnál a Carte Funciară-n gyakori a <strong>2 oldal</strong> (ide mindkét lapot töltsd fel).
           </p>
         </div>
       </header>
 
       <div class="map-form agri-form">
-        <div class="input-mode" role="group" aria-label="Adatmegadás módja">
-          <span class="input-mode-label">Adat megadása</span>
+        <div class="input-mode" role="group" aria-label="Parcella megadásának módja">
+          <span class="input-mode-label">Háromféle módszer</span>
           <div class="mode-toggle mode-toggle-soft">
             <button
               type="button"
@@ -317,7 +562,7 @@
               aria-pressed={inputMode === 'coords'}
               onclick={() => (inputMode = 'coords')}
             >
-              Koordináták
+              Beírni / beilleszteni
             </button>
             <button
               type="button"
@@ -326,7 +571,16 @@
               aria-pressed={inputMode === 'file'}
               onclick={() => (inputMode = 'file')}
             >
-              Dokumentum feltöltése
+              Kép vagy fájl (OCR)
+            </button>
+            <button
+              type="button"
+              class="mode-btn"
+              class:active={inputMode === 'draw'}
+              aria-pressed={inputMode === 'draw'}
+              onclick={() => (inputMode = 'draw')}
+            >
+              Térképen berajzolni
             </button>
           </div>
         </div>
@@ -334,19 +588,39 @@
         {#if inputMode === 'file'}
           <div class="file-panel file-panel-soft">
             <p class="file-panel-hint">
-              Válassz szöveges exportot (.txt, .csv). Ha a sorokban szerepel a 6 szám (punct început, X, Y, punct
-              sfârșit, X, Y), a táblázat automatikusan kitöltődik.
+              <strong>Szöveg</strong> (.txt / .csv): ha 6 oszlop van soronként, kitöltjük a táblát.
+              <strong>Kép</strong> (fénykép, okmány): OCR kiolvassa; az alábbi táblát ellenőrizd, mielőtt a térképen
+              megjelenítenéd. Hosszú záróvonal: <strong>1. és 2. lap</strong> (két képfeltöltő).
             </p>
+            {#if ocrBusy}
+              <p class="ocr-status" aria-live="polite">Kép feldolgozása (OCR)…</p>
+            {/if}
             <label class="btn btn-upload">
               <span class="btn-upload-icon" aria-hidden="true">📄</span>
-              Fájl kiválasztása
+              Fájl vagy kép kiválasztása
               <input
                 type="file"
-                accept=".txt,.csv,.coord,text/plain,application/octet-stream"
+                accept=".txt,.csv,.coord,text/plain,image/*,application/octet-stream"
                 class="file-hidden"
                 onchange={onFilePick}
               />
             </label>
+            <p class="file-panel-after ocr-table-hint" role="status">
+              Az OCR (vagy a fájl) után itt látod a <strong>generált szegmenstáblát</strong> — javítsd, ha kell, majd
+              „Megjelenítés a térképen”.
+            </p>
+          </div>
+        {/if}
+
+        {#if inputMode === 'draw'}
+          <div class="draw-mode-panel file-panel-soft">
+            <p class="file-panel-hint">
+              A térképen koppints a poligon csúcsaira (legalább 3). A mentés után a határ <strong>Stereo 70</strong>
+              szegmensekként kerül a listába. Románia környékére nagyíts a pontos E/N értékekhez.
+            </p>
+            <button type="button" class="btn btn-primary-agri draw-start-btn" onclick={goToMapDraw}>
+              {isMobile ? 'Térkép megnyitása és rajzolás' : 'Rajzolás indítása a térképen'}
+            </button>
           </div>
         {/if}
 
@@ -376,7 +650,7 @@
           </div>
         {/if}
 
-        {#if inputMode === 'coords' && coordSubMode === 'table'}
+        {#if (inputMode === 'coords' && coordSubMode === 'table') || inputMode === 'file'}
           {#each parcelBlocks as block, bi (block.id)}
             <section class="parcel-card">
               <div class="parcel-card-head">
@@ -388,39 +662,61 @@
                 </div>
               </div>
 
-              <div class="parcel-photo-row">
-                {#if block.photoDataUrl}
-                  <div class="parcel-photo-preview">
-                    <img src={block.photoDataUrl} alt="Parcella feltöltött képe" class="parcel-photo-thumb" />
-                    <div class="parcel-photo-actions">
-                      <label class="btn btn-soft parcel-photo-replace">
-                        Kép cseréje
-                        <input
-                          type="file"
-                          accept="image/*"
-                          class="file-hidden"
-                          onchange={(e) => onParcelPhotoPick(bi, e)}
-                        />
-                      </label>
-                      <button type="button" class="btn-text" onclick={() => setParcelPhoto(bi, null)}>
-                        Kép eltávolítása
-                      </button>
-                    </div>
+              {#if inputMode === 'file'}
+                <div class="parcel-photo-row">
+                  <p class="parcel-photo-section-title">Okmányfotó (1–2 lap, több oldalas határhoz)</p>
+                  <div class="parcel-photo-slots">
+                    {#each [0, 1] as slot (slot)}
+                      <div class="parcel-photo-slot">
+                        <p class="parcel-photo-slot-label">{slot + 1}. lap</p>
+                        {#if block.photoDataUrls[slot]}
+                          <div class="parcel-photo-preview">
+                            <img
+                              src={block.photoDataUrls[slot]!}
+                              alt="Parcella {slot + 1}. lap"
+                              class="parcel-photo-thumb"
+                            />
+                            <div class="parcel-photo-actions">
+                              <label class="btn btn-soft parcel-photo-replace">
+                                Cseréje
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  class="file-hidden"
+                                  onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                class="btn-text"
+                                onclick={() => setParcelPhoto(bi, slot as 0 | 1, null)}>Eltávolítás</button
+                              >
+                            </div>
+                          </div>
+                        {:else}
+                          <label class="btn btn-soft parcel-photo-btn">
+                            <span class="parcel-photo-icon" aria-hidden="true">📷</span>
+                            Kép feltöltése
+                            <input
+                              type="file"
+                              accept="image/*"
+                              class="file-hidden"
+                              onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
+                            />
+                          </label>
+                        {/if}
+                      </div>
+                    {/each}
                   </div>
-                {:else}
-                  <label class="btn btn-soft parcel-photo-btn">
-                    <span class="parcel-photo-icon" aria-hidden="true">📷</span>
-                    Kép feltöltése a parcellához
-                    <input
-                      type="file"
-                      accept="image/*"
-                      class="file-hidden"
-                      onchange={(e) => onParcelPhotoPick(bi, e)}
-                    />
-                  </label>
-                  <p class="parcel-photo-hint">Opcionális; a térképen a parcellára kattintva látható.</p>
-                {/if}
-              </div>
+                  <p class="parcel-photo-hint">
+                    A térképen a poligonre kattintva megjelenik a bélyegkép. A feltöltés után az OCR a lenti táblát
+                    kitölti; ha a számok félreolvasottak, javítsd itt.
+                  </p>
+                  {#if ocrBusy}
+                    <p class="ocr-status parcel-ocr-status" aria-live="polite">Okmány képfelismerés (OCR)…</p>
+                  {/if}
+                </div>
+              {/if}
 
               <div class="table-scroll">
                 <table class="segment-table">
@@ -510,22 +806,75 @@
         <div class="map-actions">
           <button type="button" class="btn btn-primary-agri" onclick={drawAll}>Megjelenítés a térképen</button>
           <button type="button" class="btn btn-ghost-agri" onclick={clearParcel}>Térkép ürítése</button>
-          {#if inputMode === 'coords'}
-            <label class="btn btn-soft file-label-agri">
-              Import fájlból
-              <input
-                type="file"
-                accept=".txt,.csv,.coord,text/plain"
-                class="file-hidden"
-                onchange={onFilePick}
-              />
-            </label>
-          {/if}
         </div>
       </div>
     </div>
   </div>
-  <div class="map-canvas" bind:this={container} role="application" aria-label="Térkép"></div>
+
+  {#if drawActive}
+    <div class="draw-toolbar" role="toolbar" aria-label="Poligon rajzolása">
+      <p class="draw-toolbar-hint">
+        <strong>Rajz mód:</strong>
+        {#if drawMapPan}
+          Húzd a térképet a megfelelő helyre, majd kapcsolj vissza „Pontok” módba.
+        {:else}
+          Koppints a csúcsok helyére. <strong>Mozgatás:</strong> „Térkép mozgatása”.
+        {/if}
+        Pontok: {drawLatLngs.length}
+      </p>
+      <div class="draw-toolbar-actions">
+        <button
+          type="button"
+          class="btn btn-soft"
+          class:active-soft={drawMapPan}
+          onclick={() => (drawMapPan = !drawMapPan)}
+        >
+          {drawMapPan ? 'Pontok hozzáadása' : 'Térkép mozgatása'}
+        </button>
+        <button type="button" class="btn btn-soft" onclick={undoDrawPoint} disabled={drawLatLngs.length === 0}>
+          Utolsó pont törlése
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary-agri"
+          onclick={finishDrawPolygon}
+          disabled={drawLatLngs.length < 3}
+        >
+          Poligon mentése
+        </button>
+        <button type="button" class="btn btn-ghost-agri" onclick={cancelDraw}>Mégse</button>
+      </div>
+    </div>
+  {/if}
+
+  <div class="map-stage">
+    <div class="map-canvas" bind:this={container} role="application" aria-label="Térkép"></div>
+  </div>
+
+  {#if isMobile}
+    <nav class="map-bottom-tabs" aria-label="Parcella adatok és térkép">
+      <button
+        type="button"
+        class="map-bottom-tab"
+        class:active={mobileTab === 'fields'}
+        aria-current={mobileTab === 'fields' ? 'page' : undefined}
+        onclick={() => (mobileTab = 'fields')}
+      >
+        <span class="map-bottom-tab-icon" aria-hidden="true">🌾</span>
+        Parcella
+      </button>
+      <button
+        type="button"
+        class="map-bottom-tab"
+        class:active={mobileTab === 'map'}
+        aria-current={mobileTab === 'map' ? 'page' : undefined}
+        onclick={() => (mobileTab = 'map')}
+      >
+        <span class="map-bottom-tab-icon" aria-hidden="true">🗺️</span>
+        Térkép
+      </button>
+    </nav>
+  {/if}
 </div>
 
 <style>
@@ -646,6 +995,49 @@
 
   .parcel-photo-row {
     margin-bottom: 0.65rem;
+  }
+
+  .parcel-photo-section-title {
+    margin: 0 0 0.45rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #4a6352;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .parcel-photo-section-title {
+      color: #a8b8a8;
+    }
+  }
+
+  .parcel-photo-slots {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem 0.75rem;
+    align-items: start;
+  }
+
+  @media (max-width: 520px) {
+    .parcel-photo-slots {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .parcel-photo-slot {
+    min-width: 0;
+  }
+
+  .parcel-photo-slot-label {
+    margin: 0 0 0.3rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #5a6b5e;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .parcel-photo-slot-label {
+      color: #8a9a8a;
+    }
   }
 
   .parcel-photo-btn {
@@ -972,23 +1364,6 @@
     font-family: inherit;
   }
 
-  .file-label-agri {
-    position: relative;
-    overflow: hidden;
-    border-radius: 999px;
-    padding: 0.55rem 1rem;
-    border: 1px solid rgba(200, 175, 185, 0.55);
-    background: linear-gradient(180deg, #faf0f2 0%, #f5e8ec 100%);
-    color: #6b4a58;
-    font-weight: 600;
-    cursor: pointer;
-    font-size: 0.88rem;
-  }
-
-  .file-label-agri:hover {
-    filter: brightness(1.02);
-  }
-
   /* base map-form pieces */
   .map-panel {
     border-bottom: 1px solid var(--border, #e5e4e7);
@@ -1145,5 +1520,176 @@
     font-size: 0.82rem;
     color: var(--text, #5c5668);
     line-height: 1.45;
+  }
+
+  .file-panel-after.ocr-table-hint {
+    margin: 0.75rem 0 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: #3d5c48;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .file-panel-after.ocr-table-hint {
+      color: #a8c4a8;
+    }
+  }
+
+  .ocr-status {
+    margin: 0 0 0.5rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #3d5c48;
+  }
+
+  .parcel-ocr-status {
+    margin: 0.35rem 0 0;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .ocr-status {
+      color: #b8cbb8;
+    }
+  }
+
+  .draw-mode-panel {
+    margin-bottom: 0.85rem;
+  }
+
+  .draw-start-btn {
+    width: 100%;
+    margin-top: 0.25rem;
+  }
+
+  .mode-toggle-soft {
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .mode-toggle-soft .mode-btn {
+    flex: 1 1 auto;
+    min-width: 5.5rem;
+  }
+
+  .panel-hidden-mobile {
+    display: none !important;
+  }
+
+  .shell-mobile-fields .map-stage {
+    display: none;
+  }
+
+  .shell-mobile-fields .map-panel {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .shell-mobile-map .map-stage {
+    display: flex;
+    flex: 1;
+    min-height: min(68vh, 720px);
+  }
+
+  .shell-mobile-map .map-stage .map-canvas {
+    min-height: min(62vh, 680px);
+  }
+
+  .draw-toolbar {
+    flex-shrink: 0;
+    padding: 0.65rem 1rem;
+    background: color-mix(in srgb, var(--nav-bg, #fff) 92%, #c8d9c4);
+    border-bottom: 1px solid rgba(90, 118, 90, 0.25);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .draw-toolbar {
+      background: color-mix(in srgb, var(--nav-bg, #18191f) 88%, #2d4a38);
+      border-bottom-color: rgba(120, 140, 120, 0.35);
+    }
+  }
+
+  .draw-toolbar-hint {
+    margin: 0 0 0.5rem;
+    font-size: 0.82rem;
+    line-height: 1.4;
+    color: var(--text, #5c5668);
+  }
+
+  .draw-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+
+  .btn-soft.active-soft {
+    background: rgba(200, 220, 200, 0.95);
+    border-color: rgba(80, 120, 90, 0.65);
+    color: var(--text-h, #0d0b12);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .btn-soft.active-soft {
+      background: rgba(70, 95, 78, 0.75);
+      border-color: rgba(130, 160, 140, 0.55);
+      color: #e8ebe6;
+    }
+  }
+
+  .map-bottom-tabs {
+    flex-shrink: 0;
+    display: flex;
+    gap: 0;
+    border-top: 1px solid rgba(90, 118, 90, 0.28);
+    background: var(--nav-bg, #fff);
+    padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom, 0));
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.06);
+    z-index: 500;
+  }
+
+  .map-bottom-tab {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    padding: 0.45rem 0.35rem;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text, #5c5668);
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 650;
+    cursor: pointer;
+    transition:
+      background 0.15s ease,
+      color 0.15s ease;
+  }
+
+  .map-bottom-tab:hover {
+    background: var(--code-bg, #f0efe8);
+    color: var(--text-h, #0d0b12);
+  }
+
+  .map-bottom-tab.active {
+    background: color-mix(in srgb, var(--accent, #2d6a4f) 16%, transparent);
+    color: var(--text-h, #0d0b12);
+  }
+
+  .map-bottom-tab-icon {
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  @media (min-width: 768px) {
+    .map-bottom-tabs {
+      display: none;
+    }
   }
 </style>

@@ -1,5 +1,5 @@
 {
-  "name": "web",
+  "name": "mobile",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "leaflet": "^1.9.4",
-    "proj4": "^2.20.8"
+    "proj4": "^2.20.8",
+    "tesseract.js": "^5.1.1"
   }
 }

@@ -96,11 +96,22 @@ export function createEmptySegmentRow(): SegmentRowData {
   }
 }
 
+const COORD_LO = 200_000
+const E_N_SPLIT = 520_000
+const CHAIN_TOL = 1.0
+
 /**
  * Szöveges export: soronként 6+ mező — punct început, X, Y, punct sfârșit, X, Y [, hossz].
  * Vagy régi formátum: csak E N sorok poligonhoz (nem tölti a táblát).
+ * Harmadik: OCR-puffadt Lungime — váltogató 2 N / 2 E sor, „2] 431,… 3[ 431,…| 19,3” műfaj.
  */
 export function tryParseSegmentRowsFromText(text: string): SegmentRowData[] | null {
+  const strict = tryParseSegmentRowsFromTextStrict(text)
+  if (strict) return strict
+  return tryParseLungimeOcrNNEE(text)
+}
+
+function tryParseSegmentRowsFromTextStrict(text: string): SegmentRowData[] | null {
   const lines = text.split(/\r?\n/)
   const out: SegmentRowData[] = []
 
@@ -136,4 +147,158 @@ export function tryParseSegmentRowsFromText(text: string): SegmentRowData[] | nu
   }
 
   return out.length > 0 ? out : null
+}
+
+function feq(a: number, b: number): boolean {
+  return Math.abs(a - b) < CHAIN_TOL
+}
+
+/** Egy sorból koordináta jellegű értékek (segment hossz < ~2 km kiszűrve) */
+function extractBigCoordsFromLine(line: string): number[] {
+  const cleaned = line
+    .replaceAll('|', ' ')
+    .replaceAll('[', ' ')
+    .replaceAll(']', ' ')
+    .replaceAll('(', ' ')
+    .replaceAll(')', ' ')
+  const parts = cleaned.split(/[\s\t;]+/).filter(Boolean)
+  const out: number[] = []
+  for (const p of parts) {
+    const n = parseStereoNumber(p.replace(/^[|]|[|]$/g, ''))
+    if (n === null) continue
+    if (n >= COORD_LO && n < 800_000) {
+      out.push(n)
+    }
+  }
+  return out
+}
+
+/**
+ * Két 400–500 k (E) vagy 520 k+ (N) pár felismerése.
+ * (Románia Stereo 70: a példán E ~ 431, N ~ 544.)
+ */
+function classTwoCoordLine(a: number, b: number): 'ee' | 'nn' | null {
+  if (a < COORD_LO || b < COORD_LO) return null
+  if (a >= E_N_SPLIT && b >= E_N_SPLIT) return 'nn'
+  if (a < E_N_SPLIT && b < E_N_SPLIT) return 'ee'
+  return null
+}
+
+function tryParseLungimeOcrNNEE(text: string): SegmentRowData[] | null {
+  const lines = text.split(/\r?\n/)
+  const nn: [number, number][] = []
+  const ee: [number, number][] = []
+
+  for (const line of lines) {
+    const t = line.trim()
+    if (!t || t.startsWith('#')) continue
+    if (/^lungime\b/i.test(t) && t.length < 30) continue
+    if (/valorile\s+lungimilor/i.test(t)) continue
+    if (/^x[\/\s]y/i.test(t)) continue
+
+    const bigs = extractBigCoordsFromLine(t)
+    if (bigs.length < 2) continue
+
+    if (bigs.length === 2) {
+      const k = classTwoCoordLine(bigs[0]!, bigs[1]!)
+      if (k === 'nn') nn.push([bigs[0]!, bigs[1]!])
+      else if (k === 'ee') ee.push([bigs[0]!, bigs[1]!])
+      continue
+    }
+
+    for (let i = 0; i + 1 < bigs.length; i += 1) {
+      const a = bigs[i]!
+      const b = bigs[i + 1]!
+      if (a < COORD_LO || b < COORD_LO) continue
+      const k = classTwoCoordLine(a, b)
+      if (k === 'nn') {
+        nn.push([a, b])
+        i += 1
+      } else if (k === 'ee') {
+        ee.push([a, b])
+        i += 1
+      }
+    }
+  }
+
+  if (nn.length < 3 || ee.length < 2) return null
+
+  const nN = nn.length
+  for (let i = 0; i + 1 < nN; i++) {
+    if (!feq(nn[i]![1], nn[i + 1]![0])) return null
+  }
+  if (nN >= 4) {
+    if (!feq(nn[nN - 1]![1], nn[0]![0])) return null
+  }
+
+  if (nN !== 4) return null
+  if (ee.length !== 3) return null
+
+  if (!feq(ee[0]![1], ee[1]![0]) || !feq(ee[1]![1], ee[2]![0])) return null
+
+  const E1 = ee[2]![1]!
+  const N1 = nn[0]![0]!
+  const E2 = ee[0]![0]!
+  const N2 = nn[0]![1]!
+  const E3 = ee[0]![1]!
+  const N3 = nn[1]![1]!
+  const E4 = ee[1]![1]!
+  const N4 = nn[2]![1]!
+
+  if (!feq(N2, nn[1]![0]) || !feq(N3, nn[2]![0]) || !feq(N4, nn[3]![0]) || !feq(N1, nn[3]![1])) {
+    return null
+  }
+
+  const pts: [number, number][] = [
+    [E1, N1],
+    [E2, N2],
+    [E3, N3],
+    [E4, N4],
+  ]
+
+  const rows: SegmentRowData[] = []
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4
+    const [e1, n1] = pts[i]!
+    const [e2, n2] = pts[j]!
+    rows.push({
+      punctInceput: String(i + 1),
+      startE: fmtStereoCoord(e1),
+      startN: fmtStereoCoord(n1),
+      punctSfarsit: String(j + 1),
+      endE: fmtStereoCoord(e2),
+      endN: fmtStereoCoord(n2),
+    })
+  }
+  return rows
+}
+
+function fmtStereoCoord(x: number): string {
+  if (Math.abs(x - Math.round(x)) < 1e-4) return String(Math.round(x))
+  return x.toFixed(3)
+}
+
+/** Zárt Stereo 70 gyűrű → Lungime segmente sorok (berajzolt / importált poligon). */
+export function stereoRingToSegmentRows(ring: [number, number][]): SegmentRowData[] {
+  if (ring.length < 3) return []
+  let pts = [...ring]
+  if (pts.length >= 2 && closeEnough(pts[0]!, pts[pts.length - 1]!)) {
+    pts = pts.slice(0, -1)
+  }
+  if (pts.length < 3) return []
+  const rows: SegmentRowData[] = []
+  for (let i = 0; i < pts.length; i++) {
+    const next = (i + 1) % pts.length
+    const [e1, n1] = pts[i]!
+    const [e2, n2] = pts[next]!
+    rows.push({
+      punctInceput: String(i + 1),
+      startE: fmtStereoCoord(e1),
+      startN: fmtStereoCoord(n1),
+      punctSfarsit: String(next + 1),
+      endE: fmtStereoCoord(e2),
+      endN: fmtStereoCoord(n2),
+    })
+  }
+  return rows
 }

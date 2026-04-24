@@ -233,6 +233,14 @@ a:hover {
   min-height: 0;
 }
 
+.map-shell .map-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
 .map-hint {
   margin: 0;
   padding: 0.75rem 1.25rem;
@@ -247,6 +255,10 @@ a:hover {
   width: 100%;
   min-height: min(52vh, 520px);
   z-index: 0;
+}
+
+.map-shell .map-stage .map-canvas {
+  min-height: min(52vh, 520px);
 }
 
 @media (max-width: 640px) {

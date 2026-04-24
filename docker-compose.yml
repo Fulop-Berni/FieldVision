@@ -32,9 +32,9 @@ services:
       db:
         condition: service_healthy
 
-  web:
+  mobile:
     build:
-      context: ./apps/web
+      context: ./apps/mobile
       dockerfile: Dockerfile
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:3000}

@@ -6,6 +6,6 @@
   <a class="brand" href="#/">FieldVision</a>
   <nav class="nav-links" aria-label="Fő navigáció">
     <a href="#/" class="nav-tab" class:active={page === 'home'}>Home</a>
-    <a href="#/map" class="nav-tab" class:active={page === 'map'}>Térkép</a>
+    <a href="#/map" class="nav-tab" class:active={page === 'map'}>Parcella</a>
   </nav>
 </header>
