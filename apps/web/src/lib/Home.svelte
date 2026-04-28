@@ -11,7 +11,7 @@
         a határ a térképen (Stereo 70, Carte Funciară).
       </p>
       <p class="cta-line">
-        <a class="cta" href="#/map">Parcella hozzáadása</a>
+        <a class="cta" href="/map">Parcella hozzáadása</a>
       </p>
     </div>
   </div>

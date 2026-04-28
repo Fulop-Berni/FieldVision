@@ -33,55 +33,87 @@ function localSave(entry: SavedFieldSummary): void {
   localStorage.setItem(LS_KEY, JSON.stringify(list))
 }
 
-export async function listSavedFields(): Promise<SavedFieldSummary[]> {
-  const api = baseUrl()
-  if (api) {
-    const r = await fetch(`${api}/field-geometry/stereo70`)
-    if (!r.ok) throw new Error(`API ${r.status}`)
-    const rows = (await r.json()) as Array<{
-      id: string
-      createdAt: string
-      geometryJson: [number, number][][]
-      metadata?: Record<string, unknown> | null
-    }>
-    return rows.map((row) => ({
-      id: row.id,
-      name: String(row.metadata?.name ?? 'Elmentett föld'),
-      createdAt:
-        typeof row.createdAt === 'string'
-          ? row.createdAt
-          : new Date(row.createdAt).toISOString(),
-      rings: row.geometryJson,
-    }))
-  }
-  return localList().sort(
+function sortSavedDesc(list: SavedFieldSummary[]): SavedFieldSummary[] {
+  return [...list].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
   )
 }
 
+function mapStereo70Row(row: {
+  id: string
+  createdAt: string
+  geometryJson: [number, number][][]
+  metadata?: Record<string, unknown> | null
+}): SavedFieldSummary {
+  return {
+    id: row.id,
+    name: String(row.metadata?.name ?? 'Elmentett föld'),
+    createdAt:
+      typeof row.createdAt === 'string'
+        ? row.createdAt
+        : new Date(row.createdAt).toISOString(),
+    rings: row.geometryJson,
+  }
+}
+
+/** API + böngészős lista; azonos id-nél az API változata él (szerver az igaz). */
+function mergeSavedLists(
+  apiRows: SavedFieldSummary[],
+  localRows: SavedFieldSummary[],
+): SavedFieldSummary[] {
+  const byId = new Map<string, SavedFieldSummary>()
+  for (const x of localRows) byId.set(x.id, x)
+  for (const x of apiRows) byId.set(x.id, x)
+  return sortSavedDesc([...byId.values()])
+}
+
+export async function listSavedFields(): Promise<SavedFieldSummary[]> {
+  const localRows = localList()
+  const api = baseUrl()
+  if (!api) {
+    return sortSavedDesc(localRows)
+  }
+  try {
+    const r = await fetch(`${api}/field-geometry/stereo70`)
+    if (!r.ok) throw new Error(`API ${r.status}`)
+    const raw = (await r.json()) as unknown
+    const rows = Array.isArray(raw) ? raw : []
+    const apiRows = rows.map((row) =>
+      mapStereo70Row(
+        row as {
+          id: string
+          createdAt: string
+          geometryJson: [number, number][][]
+          metadata?: Record<string, unknown> | null
+        },
+      ),
+    )
+    return mergeSavedLists(apiRows, localRows)
+  } catch {
+    return sortSavedDesc(localRows)
+  }
+}
+
 export async function getSavedField(id: string): Promise<SavedFieldSummary | null> {
+  const localHit = localList().find((x) => x.id === id) ?? null
   const api = baseUrl()
   if (api) {
-    const r = await fetch(`${api}/field-geometry/stereo70/${encodeURIComponent(id)}`)
-    if (r.status === 404) return null
-    if (!r.ok) throw new Error(`API ${r.status}`)
-    const row = (await r.json()) as {
-      id: string
-      createdAt: string
-      geometryJson: [number, number][][]
-      metadata?: Record<string, unknown> | null
-    }
-    return {
-      id: row.id,
-      name: String(row.metadata?.name ?? 'Elmentett föld'),
-      createdAt:
-        typeof row.createdAt === 'string'
-          ? row.createdAt
-          : new Date(row.createdAt).toISOString(),
-      rings: row.geometryJson,
+    try {
+      const r = await fetch(`${api}/field-geometry/stereo70/${encodeURIComponent(id)}`)
+      if (r.status === 404) return localHit
+      if (!r.ok) throw new Error(`API ${r.status}`)
+      const row = (await r.json()) as {
+        id: string
+        createdAt: string
+        geometryJson: [number, number][][]
+        metadata?: Record<string, unknown> | null
+      }
+      return mapStereo70Row(row)
+    } catch {
+      return localHit
     }
   }
-  return localList().find((x) => x.id === id) ?? null
+  return localHit
 }
 
 export async function saveField(params: {
@@ -111,7 +143,7 @@ export async function saveField(params: {
       geometryJson: [number, number][][]
       metadata?: Record<string, unknown> | null
     }
-    return {
+    const entry: SavedFieldSummary = {
       id: row.id,
       name: String(row.metadata?.name ?? name),
       createdAt:
@@ -120,6 +152,8 @@ export async function saveField(params: {
           : new Date(row.createdAt).toISOString(),
       rings: row.geometryJson,
     }
+    localSave(entry)
+    return entry
   }
   const id = `local-${crypto.randomUUID?.() ?? String(Date.now())}`
   const entry: SavedFieldSummary = {
@@ -139,7 +173,6 @@ export async function deleteSavedField(id: string): Promise<void> {
       method: 'DELETE',
     })
     if (!r.ok && r.status !== 404) throw new Error(`Törlés sikertelen (${r.status})`)
-    return
   }
   const next = localList().filter((x) => x.id !== id)
   localStorage.setItem(LS_KEY, JSON.stringify(next))

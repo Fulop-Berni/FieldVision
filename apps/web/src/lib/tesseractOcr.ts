@@ -46,14 +46,12 @@ export async function terminateOcrEngine(): Promise<void> {
 async function readText(
   w: Worker,
   image: Parameters<Worker['recognize']>[0],
-  config?: { psm: number },
 ): Promise<string> {
-  const psm = config?.psm ?? Tesseract.PSM.SINGLE_BLOCK
-  await w.setParameters({ tessedit_pageseg_mode: String(psm) })
+  await w.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SINGLE_BLOCK })
   const {
     data: { text },
   } = await w.recognize(image)
-  await w.setParameters({ tessedit_pageseg_mode: String(Tesseract.PSM.AUTO) })
+  await w.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.AUTO })
   return text?.trim() ?? ''
 }
 

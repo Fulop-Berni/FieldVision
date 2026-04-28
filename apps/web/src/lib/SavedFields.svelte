@@ -69,6 +69,11 @@
     <button type="button" class="btn btn-soft" onclick={() => refresh()} disabled={loading}>
       {loading ? 'Frissítés…' : 'Lista frissítése'}
     </button>
+    {#if items.length > 0 && !loading}
+      <p class="saved-count" aria-live="polite">
+        Összesen <strong>{items.length}</strong> mentett föld (név szerinti kártyák lent).
+      </p>
+    {/if}
   </header>
 
   {#if err}
@@ -78,7 +83,7 @@
   {#if loading && items.length === 0}
     <p class="saved-hint">Betöltés…</p>
   {:else if items.length === 0}
-    <p class="saved-empty">Még nincs mentett föld. A <a href="#/map">Parcella</a> lapon add meg a határt, majd kattints a
+    <p class="saved-empty">Még nincs mentett föld. A <a href="/map">Parcella</a> lapon add meg a határt, majd kattints a
       <strong>Mentés</strong> gombra.</p>
   {:else}
     <ul class="saved-list">
@@ -91,7 +96,7 @@
             </p>
           </div>
           <div class="saved-card-actions">
-            <a class="btn btn-primary-agri" href="#/map/load/{it.id}">Megnyitás térképen</a>
+            <a class="btn btn-primary-agri" href="/map/load/{it.id}">Megnyitás térképen</a>
             <button
               type="button"
               class="btn btn-ghost small"
@@ -150,6 +155,19 @@
     margin-top: 0.35rem;
     font-size: 0.85rem;
     color: #6b7d70;
+  }
+
+  .saved-count {
+    margin: 0.75rem 0 0;
+    font-size: 0.88rem;
+    color: #4a5c52;
+    line-height: 1.45;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .saved-count {
+      color: #b0bfb4;
+    }
   }
 
   .saved-err {

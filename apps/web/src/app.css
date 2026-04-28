@@ -70,7 +70,7 @@ a:hover {
   color: var(--accent-hover);
 }
 
-#app {
+.app-root {
   min-height: 100svh;
   width: 100%;
   max-width: none;

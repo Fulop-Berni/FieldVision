@@ -185,3 +185,77 @@ export async function extractTextFromDocumentSlots(
   }
   return { text: parts.join('\n\n'), lastApiRows, used: 'tesseract' }
 }
+
+export type ExtractMultiImagesResult = {
+  rows: SegmentRowData[] | null
+  combinedLineText: string
+  used: 'gemini' | 'ollama' | 'tesseract' | 'mixed' | 'none'
+}
+
+/**
+ * Több okmánykép sorrendben (pl. tördelt „Lungime segmente” tábla): képenként AI/OCR,
+ * majd a szegmens-sorok összefűzése — csak a táblázat értékei, nem a rajz/szöveg.
+ */
+export async function extractSegmentRowsFromImageFiles(
+  files: File[],
+  signal?: AbortSignal,
+): Promise<ExtractMultiImagesResult> {
+  if (files.length === 0) {
+    return { rows: null, combinedLineText: '', used: 'none' }
+  }
+
+  const merged: SegmentRowData[] = []
+  const rawChunks: string[] = []
+  let anyGemini = false
+  let anyOllama = false
+  let anyTess = false
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]!
+    const r = await extractTextFromImageFilePreferAi(file, signal)
+    const label = `[${i + 1}/${files.length}]`
+
+    if (r.apiRows && r.apiRows.length > 0) {
+      merged.push(...r.apiRows.map((x) => ({ ...x })))
+      if (r.used === 'ollama') anyOllama = true
+      else if (r.used === 'gemini') anyGemini = true
+      else if (r.used === 'tesseract') anyTess = true
+      continue
+    }
+
+    const trimmed = r.text?.trim() ?? ''
+    if (trimmed) {
+      const fromTable = tryParseSegmentRowsFromText(trimmed)
+      if (fromTable && fromTable.length > 0) {
+        merged.push(...fromTable.map((x) => ({ ...x })))
+        if (r.used === 'tesseract') anyTess = true
+        continue
+      }
+      rawChunks.push(`${label}\n${trimmed}`)
+    }
+    if (r.used === 'tesseract' && trimmed) anyTess = true
+  }
+
+  let rows: SegmentRowData[] | null =
+    merged.length > 0 ? merged : null
+
+  const joinedFallback = rawChunks.join('\n\n')
+  if ((!rows || rows.length < 3) && joinedFallback) {
+    const parsed = tryParseSegmentRowsFromText(joinedFallback)
+    if (parsed && parsed.length > 0) rows = parsed.map((x) => ({ ...x }))
+  }
+
+  const combinedLineText = rows?.length
+    ? rowsToLineText(rows)
+    : joinedFallback
+
+  let used: ExtractMultiImagesResult['used'] = 'none'
+  if (anyGemini || anyOllama || anyTess) {
+    const aiParts = Number(anyGemini) + Number(anyOllama)
+    if (aiParts && anyTess) used = 'mixed'
+    else if (anyGemini || anyOllama) used = anyOllama ? 'ollama' : 'gemini'
+    else used = 'tesseract'
+  }
+
+  return { rows, combinedLineText, used }
+}

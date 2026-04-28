@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte'
+  import { goto } from '$app/navigation'
   import { getSavedField, saveField } from './fieldGeometryApi'
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
@@ -17,6 +18,7 @@
     type SegmentRowData,
   } from './segmentTable'
   import {
+    extractSegmentRowsFromImageFiles,
     extractTextFromDocumentSlots,
     extractTextFromImageFilePreferAi,
     rowsToLineText,
@@ -74,6 +76,24 @@
   let saveMessage = $state<string | null>(null)
   /** Okmány / fájl / OCR / mentett betöltés után: nincs új import, nincs új parcella */
   let fieldImportLocked = $state(false)
+
+  /** Import mód: kiválasztott képek — OCR csak a „Tábla kiolvasása” gombra */
+  let pendingImportImages = $state<{ file: File; url: string }[]>([])
+
+  function revokePendingImportUrls(): void {
+    for (const x of pendingImportImages) {
+      try {
+        URL.revokeObjectURL(x.url)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  function clearPendingImportImages(): void {
+    revokePendingImportUrls()
+    pendingImportImages = []
+  }
 
   function beginOcrSession(): void {
     ocrInFlight += 1
@@ -298,9 +318,7 @@
         const runFit = (): void => applyMapFromForm({ fitBounds: true })
         if (map) runFit()
         else setTimeout(runFit, 120)
-        if (typeof window !== 'undefined') {
-          window.location.replace(`${window.location.pathname}${window.location.search}#/map`)
-        }
+        void goto('/map', { replaceState: true, noScroll: true, keepFocus: true })
       } catch (e) {
         if (!cancelled) error = (e as Error).message
       }
@@ -330,6 +348,7 @@
         photoDataUrls: [null, null],
       },
     ]
+    clearPendingImportImages()
     parcelLayer?.clearLayers()
     if (map) map.setView(ISTVANHAZA, VILLAGE_ZOOM)
   }
@@ -476,32 +495,45 @@
     }
   }
 
-  async function recognizeImageFile(file: File): Promise<void> {
+  async function runPendingImportRead(): Promise<void> {
+    if (pendingImportImages.length === 0 || fieldImportLocked) return
+    const files = pendingImportImages.map((x) => x.file)
     beginOcrSession()
     error = null
     try {
-      const { text: t, apiRows } = await extractTextFromImageFilePreferAi(file)
-      if (apiRows && apiRows.length > 0) {
-        coordText = rowsToLineText(apiRows)
+      const { rows, combinedLineText } = await extractSegmentRowsFromImageFiles(files)
+      if (rows && rows.length > 0) {
+        coordText = rowsToLineText(rows)
         parcelBlocks = [
-          { id: newParcelId(), rows: apiRows.map((r) => ({ ...r })), photoDataUrls: [null, null] },
+          { id: newParcelId(), rows: rows.map((r) => ({ ...r })), photoDataUrls: [null, null] },
         ]
         coordSubMode = 'table'
+        clearPendingImportImages()
         tryLockAfterImport()
         return
       }
-      if (!t?.trim()) {
+      const t = combinedLineText?.trim() ?? ''
+      if (!t) {
         error =
-          'Nem sikerült szöveget felismerni a képen. Próbálj élesebb fotót, nagyobb kontrasztot, vagy tölts fel szöveges (.txt/.csv) exportot.'
+          'Nem sikerült a „Lungime segmente” táblát kiolvasni a képekről (a képen más szöveg és rajz is lehet — csak a táblázat kerül felismerésre). Próbálj élesebb képet, vagy tölts fel szöveges exportot.'
         return
       }
       applyFileContent(t)
+      clearPendingImportImages()
       tryLockAfterImport()
     } catch {
       error = 'Az OCR futtatása sikertelen — próbáld újra vagy használj szöveges fájlt.'
     } finally {
       endOcrSession()
     }
+  }
+
+  function isTextImportFile(file: File): boolean {
+    const n = file.name.toLowerCase()
+    if (file.type === 'text/plain' || file.type === 'text/csv' || file.type === 'application/csv') {
+      return true
+    }
+    return /\.(txt|csv|coord)$/i.test(n)
   }
 
   function onFilePick(ev: Event): void {
@@ -511,29 +543,61 @@
       input.value = ''
       return
     }
-    const file = input.files?.[0]
-    if (!file) return
-    if (file.type.startsWith('image/')) {
-      const maxBytes = 12 * 1024 * 1024
-      if (file.size > maxBytes) {
-        error = 'A kép legfeljebb 12 MB lehet (OCR).'
-        input.value = ''
-        return
-      }
-      void recognizeImageFile(file)
+    const list = input.files ? Array.from(input.files) : []
+    if (list.length === 0) return
+
+    const texts = list.filter(isTextImportFile)
+    const images = list.filter((f) => f.type.startsWith('image/'))
+    const other = list.filter((f) => !isTextImportFile(f) && !f.type.startsWith('image/'))
+
+    if (other.length > 0) {
+      error = 'Csak kép (JPEG, PNG, …) vagy szöveges (.txt / .csv) fájl választható.'
       input.value = ''
       return
     }
-    const reader = new FileReader()
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : ''
-      applyFileContent(text)
-      tryLockAfterImport()
+    if (texts.length > 0 && images.length > 0) {
+      error = 'Ne keverj szöveges fájlt és képet egy választásban — előbb az egyik, majd külön a másik.'
+      input.value = ''
+      return
     }
-    reader.onerror = () => {
-      error = 'A fájl nem olvasható.'
+    if (texts.length > 1) {
+      error = 'Egyszerre csak egy szöveges fájl tölthető fel.'
+      input.value = ''
+      return
     }
-    reader.readAsText(file, 'UTF-8')
+
+    if (texts.length === 1) {
+      clearPendingImportImages()
+      const file = texts[0]!
+      const reader = new FileReader()
+      reader.onload = () => {
+        const text = typeof reader.result === 'string' ? reader.result : ''
+        applyFileContent(text)
+        tryLockAfterImport()
+      }
+      reader.onerror = () => {
+        error = 'A fájl nem olvasható.'
+      }
+      reader.readAsText(file, 'UTF-8')
+      input.value = ''
+      return
+    }
+
+    const maxBytes = 12 * 1024 * 1024
+    for (const f of images) {
+      if (f.size > maxBytes) {
+        error = 'Minden kép legfeljebb 12 MB lehet (OCR).'
+        input.value = ''
+        return
+      }
+    }
+
+    error = null
+    revokePendingImportUrls()
+    pendingImportImages = images.map((file) => ({
+      file,
+      url: URL.createObjectURL(file),
+    }))
     input.value = ''
   }
 
@@ -709,6 +773,7 @@
   })
 
   onDestroy(() => {
+    revokePendingImportUrls()
     void terminateOcrEngine()
     map?.remove()
     map = undefined
@@ -788,15 +853,18 @@
         {#if inputMode === 'file'}
           <div class="file-panel file-panel-soft">
             <p class="file-panel-hint">
-              <strong>Szöveg</strong> (.txt / .csv): ha 6 oszlop van soronként, kitöltjük a táblát.
-              <strong>Kép</strong> (fénykép, okmány):
+              <strong>Szöveg</strong> (.txt / .csv): egy fájl — azonnal betöltjük a táblát vagy nyers szöveget.
+              <strong>Kép</strong> (egy vagy több egyszerre): előnézet után nyomd meg a <strong>Tábla kiolvasása</strong>
+              gombot; a felismerés csak a <strong>Lungime segmente</strong> táblázat celláit veszi figyelembe (rajz,
+              fejléc, jogi szöveg nem).
               {#if hasBackendForAi}
-                a szerver <strong>AI</strong> (Gemini ingyenes kvóta vagy helyi Ollama) próbálkozik előbb a táblával;
-                ha nincs elérhető, <strong>Tesseract</strong> (böngésző). Az alábbi táblát ellenőrizd.
+                A szerver <strong>AI</strong> (Gemini / Ollama) próbálkozik először; ha nincs elérhető,
+                <strong>Tesseract</strong> (böngésző).
               {:else}
-                Tesseract (böngésző) kiolvassa; az alábbi táblát ellenőrizd, mielőtt a térképen megjelenítenéd.
+                <strong>Tesseract</strong> (böngésző).
               {/if}
-              Hosszú záróvonal: <strong>1. és 2. lap</strong> (két képfeltöltő).
+              Több oldalas tábla: válaszd ki az összes releváns képet egy többszörös kijelöléssel (Ctrl/Cmd+katt).
+              A parcella kártyán külön feltöltheted az 1–2. lapot is (max. két hely).
             </p>
             {#if fieldImportLocked}
               <p class="file-panel-locked-hint" role="status">
@@ -809,18 +877,50 @@
             {/if}
             <label class="btn btn-upload" class:btn-upload-disabled={fieldImportLocked}>
               <span class="btn-upload-icon" aria-hidden="true">📄</span>
-              Fájl vagy kép kiválasztása
+              Szöveg vagy kép(ek) kiválasztása
               <input
                 type="file"
                 accept=".txt,.csv,.coord,text/plain,image/*,application/octet-stream"
                 class="file-hidden"
                 disabled={fieldImportLocked}
+                multiple
                 onchange={onFilePick}
               />
             </label>
+
+            {#if pendingImportImages.length > 0 && !fieldImportLocked}
+              <div class="pending-import-strip" role="region" aria-label="Kiválasztott okmányképek">
+                <p class="pending-import-label">
+                  {pendingImportImages.length} kép — sorrend: balról jobbra (ahogy az okmány követi egymást). Csak ezután
+                  fut a felismerés.
+                </p>
+                <div class="pending-import-thumbs">
+                  {#each pendingImportImages as item, ii (item.url)}
+                    <figure class="pending-import-fig">
+                      <img src={item.url} alt="{ii + 1}. kép előnézet" class="pending-import-img" />
+                      <figcaption class="pending-import-cap">{ii + 1}. • {item.file.name}</figcaption>
+                    </figure>
+                  {/each}
+                </div>
+                <div class="pending-import-actions">
+                  <button
+                    type="button"
+                    class="btn btn-primary-agri"
+                    disabled={ocrBusy}
+                    onclick={() => void runPendingImportRead()}
+                  >
+                    Tábla kiolvasása (ellenőrzéshez)
+                  </button>
+                  <button type="button" class="btn btn-soft" disabled={ocrBusy} onclick={() => clearPendingImportImages()}>
+                    Képek törlése
+                  </button>
+                </div>
+              </div>
+            {/if}
+
             <p class="file-panel-after ocr-table-hint" role="status">
-              A térkép a táblázat / nyers szöveg alapján <strong>automatikusan</strong> frissül. A gomb a nézethez
-              közelít.
+              A felismert szegmensek a lenti táblázatban jelennek meg — javítsd ott, majd a térkép az adatok alapján
+              frissül.
             </p>
           </div>
         {/if}
@@ -1048,7 +1148,7 @@
             </button>
           </div>
           {#if saveMessage}
-            <p class="save-ok" role="status">{saveMessage} <a href="#/saved">Mentések megnyitása</a></p>
+            <p class="save-ok" role="status">{saveMessage} <a href="/saved">Mentések megnyitása</a></p>
           {/if}
         </div>
 
@@ -1919,6 +2019,57 @@
     .file-panel-after.ocr-table-hint {
       color: #a8c4a8;
     }
+  }
+
+  .pending-import-strip {
+    margin: 0.75rem 0 0;
+    padding: 0.65rem 0.75rem;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--border, #c9c6cf) 75%, transparent);
+    background: rgba(255, 255, 255, 0.45);
+  }
+
+  .pending-import-label {
+    margin: 0 0 0.55rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text, #5c5668);
+  }
+
+  .pending-import-thumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-bottom: 0.65rem;
+  }
+
+  .pending-import-fig {
+    margin: 0;
+    max-width: 112px;
+  }
+
+  .pending-import-img {
+    display: block;
+    width: 100%;
+    max-height: 96px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+  }
+
+  .pending-import-cap {
+    margin: 0.25rem 0 0;
+    font-size: 0.68rem;
+    line-height: 1.25;
+    color: var(--text-muted, #7a7388);
+    word-break: break-all;
+  }
+
+  .pending-import-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
   }
 
   .ocr-status {
