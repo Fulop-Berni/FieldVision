@@ -31,6 +31,18 @@ export function parseStereoNumber(raw: string): number | null {
     const parts = s.split(',')
     if (parts.length === 2 && parts[1]!.length >= 1 && parts[1]!.length <= 4) {
       s = parts[0]!.replace(/\./g, '') + '.' + parts[1]
+    } else if (
+      parts.length === 3 &&
+      parts[0] &&
+      parts[1] &&
+      parts[2] &&
+      /^\d+$/.test(parts[0]!) &&
+      /^\d+$/.test(parts[1]!) &&
+      /^\d+$/.test(parts[2]!) &&
+      parts[2]!.length === 3
+    ) {
+      // OCR: mind vessző (ezres elválasztás hibásan): 544,683,127 → 544683.127; 431,548,951 → 431548.951
+      s = parts[0]! + parts[1]! + '.' + parts[2]!
     } else {
       s = s.replace(/,/g, '')
     }

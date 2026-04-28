@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
+  import { getSavedField, saveField } from './fieldGeometryApi'
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
   import iconUrl from 'leaflet/dist/images/marker-icon.png'
@@ -15,6 +16,14 @@
     tryParseSegmentRowsFromText,
     type SegmentRowData,
   } from './segmentTable'
+  import {
+    extractTextFromDocumentSlots,
+    extractTextFromImageFilePreferAi,
+    rowsToLineText,
+  } from './documentExtractApi'
+  import { terminateOcrEngine } from './tesseractOcr'
+
+  let { loadFieldId = undefined }: { loadFieldId?: string } = $props()
 
   L.Icon.Default.mergeOptions({
     iconUrl,
@@ -31,6 +40,10 @@
 431686.918 544556.046
 431548.951 544692.074`
 
+  const hasBackendForAi = Boolean(
+    (import.meta.env.VITE_API_URL as string | undefined)?.toString().trim(),
+  )
+
   type ParcelBlock = { id: string; rows: SegmentRowData[]; photoDataUrls: [string | null, string | null] }
 
   function newParcelId(): string {
@@ -44,13 +57,23 @@
   let coordText = $state(PLACEHOLDER)
   let error = $state<string | null>(null)
   let isMobile = $state(false)
-  let mobileTab = $state<'fields' | 'map'>('fields')
+  let mobileTab = $state<'fields' | 'map'>('map')
+  /** Felső űrlap csak a térképen lévő + menü egyik opciójának választása után */
+  let showFormPanel = $state(false)
   let inputMode = $state<'coords' | 'file' | 'draw'>('coords')
   let drawActive = $state(false)
   let drawMapPan = $state(false)
   let drawLatLngs = $state<{ lat: number; lng: number }[]>([])
+  let addMethodMenuOpen = $state(false)
+  let addMethodFabEl: HTMLDivElement | undefined = $state()
+  const showMapAddFab = $derived(!isMobile || mobileTab === 'map' || !showFormPanel)
   let ocrBusy = $state(false)
   let ocrInFlight = 0
+  let fieldSaveName = $state('')
+  let saveBusy = $state(false)
+  let saveMessage = $state<string | null>(null)
+  /** Okmány / fájl / OCR / mentett betöltés után: nincs új import, nincs új parcella */
+  let fieldImportLocked = $state(false)
 
   function beginOcrSession(): void {
     ocrInFlight += 1
@@ -90,8 +113,10 @@
   function drawRingsOnMap(
     rings: [number, number][][],
     parcelPhotoGroups?: [string | null, string | null][],
+    options: { fitBounds?: boolean } = {},
   ): void {
     if (!map || !parcelLayer) return
+    const fitBounds = options.fitBounds ?? true
     const layerGroup = parcelLayer
     layerGroup.clearLayers()
     const bounds: L.LatLngBounds[] = []
@@ -118,14 +143,43 @@
       poly.bindPopup(popupHtml)
       bounds.push(poly.getBounds())
     })
-    if (bounds.length === 1) {
-      map.fitBounds(bounds[0]!.pad(0.12))
-    } else if (bounds.length > 1) {
-      let u = bounds[0]!
-      for (let j = 1; j < bounds.length; j++) u = u.extend(bounds[j]!)
-      map.fitBounds(u.pad(0.1))
+    if (fitBounds) {
+      if (bounds.length === 1) {
+        map.fitBounds(bounds[0]!.pad(0.12))
+      } else if (bounds.length > 1) {
+        let u = bounds[0]!
+        for (let j = 1; j < bounds.length; j++) u = u.extend(bounds[j]!)
+        map.fitBounds(u.pad(0.1))
+      }
     }
   }
+
+  function tryLockAfterImport(): void {
+    const cr = collectRingsFromForm()
+    if (cr.ok) fieldImportLocked = true
+  }
+
+  /** Űrlap → térkép; hibaüzenet nélkül (élő szerkesztés); érvénytelen adatnál üres réteg */
+  function applyMapFromForm(opts: { fitBounds: boolean }): void {
+    if (!map || !parcelLayer || drawActive) return
+    const cr = collectRingsFromForm()
+    if (cr.ok) {
+      drawRingsOnMap(cr.rings, parcelBlocks.map((b) => b.photoDataUrls), { fitBounds: opts.fitBounds })
+    } else {
+      parcelLayer.clearLayers()
+    }
+  }
+
+  let mapApplyTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => {
+    void parcelBlocks
+    void coordText
+    void coordSubMode
+    if (!map || drawActive) return
+    clearTimeout(mapApplyTimer)
+    mapApplyTimer = setTimeout(() => applyMapFromForm({ fitBounds: false }), 380)
+    return () => clearTimeout(mapApplyTimer)
+  })
 
   function drawAll(): void {
     error = null
@@ -144,7 +198,7 @@
           }
         }
       }
-      drawRingsOnMap(parsed.rings)
+      drawRingsOnMap(parsed.rings, undefined, { fitBounds: true })
       return
     }
 
@@ -161,19 +215,131 @@
       error = 'Nincs megjeleníthető parcella.'
       return
     }
-    drawRingsOnMap(
-      rings,
-      parcelBlocks.map((b) => b.photoDataUrls),
-    )
+    drawRingsOnMap(rings, parcelBlocks.map((b) => b.photoDataUrls), { fitBounds: true })
   }
+
+  function collectRingsFromForm():
+    | { ok: true; rings: [number, number][][] }
+    | { ok: false; message: string } {
+    if (coordSubMode === 'raw') {
+      const parsed = parseStereo70MultiText(coordText)
+      if (!parsed.ok) return { ok: false, message: parsed.message }
+      for (const ring of parsed.rings) {
+        for (const [e, n] of ring) {
+          const b = checkStereo70Bounds(e, n)
+          if (b) return { ok: false, message: b }
+        }
+      }
+      if (parsed.rings.length === 0) {
+        return { ok: false, message: 'Nincs érvényes poligon a mentéshez.' }
+      }
+      return { ok: true, rings: parsed.rings }
+    }
+    const rings: [number, number][][] = []
+    for (const block of parcelBlocks) {
+      const r = segmentRowsToRing(block.rows)
+      if (!r.ok) return { ok: false, message: r.message }
+      rings.push(r.ring)
+    }
+    if (rings.length === 0) {
+      return { ok: false, message: 'Nincs kitöltött parcella a mentéshez.' }
+    }
+    return { ok: true, rings }
+  }
+
+  async function saveFieldToBackend(): Promise<void> {
+    const cr = collectRingsFromForm()
+    if (!cr.ok) {
+      error = cr.message
+      return
+    }
+    error = null
+    saveMessage = null
+    saveBusy = true
+    try {
+      const src = coordSubMode === 'raw' ? coordText : undefined
+      await saveField({ rings: cr.rings, name: fieldSaveName || 'Föld', sourceText: src })
+      saveMessage = 'Elmentve. A „Mentések” fülön megtalálod.'
+      fieldSaveName = ''
+    } catch (e) {
+      error = (e as Error).message
+    } finally {
+      saveBusy = false
+    }
+  }
+
+  $effect(() => {
+    const id = loadFieldId
+    if (!id) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const f = await getSavedField(id)
+        if (cancelled) return
+        if (!f) {
+          error = 'A mentett föld nem található.'
+          return
+        }
+        error = null
+        saveMessage = null
+        coordSubMode = 'table'
+        inputMode = 'coords'
+        fieldSaveName = f.name
+        parcelBlocks = f.rings.map((ring) => ({
+          id: newParcelId(),
+          rows: stereoRingToSegmentRows(ring),
+          photoDataUrls: [null, null] as [string | null, string | null],
+        }))
+        coordText = parcelBlocks.map((b) => rowsToLineText(b.rows)).join('\n\n---\n\n')
+        fieldImportLocked = true
+        showFormPanel = true
+        if (isMobile) mobileTab = 'fields'
+        await tick()
+        const runFit = (): void => applyMapFromForm({ fitBounds: true })
+        if (map) runFit()
+        else setTimeout(runFit, 120)
+        if (typeof window !== 'undefined') {
+          window.location.replace(`${window.location.pathname}${window.location.search}#/map`)
+        }
+      } catch (e) {
+        if (!cancelled) error = (e as Error).message
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  })
 
   function clearParcel(): void {
     error = null
+    saveMessage = null
+    fieldSaveName = ''
+    fieldImportLocked = false
+    coordSubMode = 'table'
+    inputMode = 'coords'
+    coordText = PLACEHOLDER
+    parcelBlocks = [
+      {
+        id: newParcelId(),
+        rows: [
+          createEmptySegmentRow(),
+          createEmptySegmentRow(),
+          createEmptySegmentRow(),
+          createEmptySegmentRow(),
+        ],
+        photoDataUrls: [null, null],
+      },
+    ]
     parcelLayer?.clearLayers()
     if (map) map.setView(ISTVANHAZA, VILLAGE_ZOOM)
   }
 
   function addParcel(): void {
+    if (fieldImportLocked) {
+      error =
+        'Ehhez a földhöz már van feltöltött adat. Új parcella: előbb ürítsd a térképet (új munkamenet).'
+      return
+    }
     parcelBlocks = [
       ...parcelBlocks,
       { id: newParcelId(), rows: [createEmptySegmentRow(), createEmptySegmentRow()], photoDataUrls: [null, null] },
@@ -243,52 +409,17 @@
   }
 
   function applyFileContent(text: string): void {
-    coordText = text
     error = null
     const parsed = tryParseSegmentRowsFromText(text)
     if (parsed && parsed.length > 0) {
+      coordText = rowsToLineText(parsed)
       parcelBlocks = [{ id: newParcelId(), rows: parsed.map((r) => ({ ...r })), photoDataUrls: [null, null] }]
       coordSubMode = 'table'
     } else {
+      coordText = text
       coordSubMode = 'raw'
       inputMode = 'coords'
     }
-  }
-
-  /** 1. és 2. lap OCR; az épp feltöltött fájlt közvetlenül, a másik slotot a már beállított data URL alapján. */
-  async function ocrParcelImageSlots(
-    urls: [string | null, string | null],
-    preferFile: { slot: 0 | 1; file: File } | null,
-  ): Promise<string> {
-    const { createWorker } = await import('tesseract.js')
-    const w = await createWorker(['ron', 'eng'])
-    const parts: string[] = []
-    try {
-      for (const slot of [0, 1] as const) {
-        const u = urls[slot]
-        if (!u) continue
-        if (preferFile && preferFile.slot === slot) {
-          const {
-            data: { text },
-          } = await w.recognize(preferFile.file)
-          if (text) parts.push(text)
-        } else {
-          const img = new Image()
-          img.src = u
-          await new Promise<void>((res, rej) => {
-            img.onload = () => res()
-            img.onerror = () => rej(new Error('img'))
-          })
-          const {
-            data: { text },
-          } = await w.recognize(img)
-          if (text) parts.push(text)
-        }
-      }
-    } finally {
-      await w.terminate()
-    }
-    return parts.join('\n\n')
   }
 
   async function runOcrOnParcelAfterPhoto(
@@ -306,30 +437,37 @@
       merged[slot] = newDataUrl
       if (!merged[0] && !merged[1]) return
       const urlsSnapshot: [string | null, string | null] = [merged[0], merged[1]]
-      const raw = await ocrParcelImageSlots(merged, { slot, file })
+      const { text: raw, lastApiRows } = await extractTextFromDocumentSlots(
+        merged,
+        { slot, file },
+      )
       const t = raw?.trim() ?? ''
       const curB = parcelBlocks[blockIndex]
       if (!curB) return
       if (curB.photoDataUrls[0] !== urlsSnapshot[0] || curB.photoDataUrls[1] !== urlsSnapshot[1]) {
         return
       }
-      if (!t) {
+      const fromApi = lastApiRows && lastApiRows.length >= 3 ? lastApiRows : null
+      const parsed = t ? tryParseSegmentRowsFromText(t) : null
+      const useRows = fromApi ?? (parsed && parsed.length > 0 ? parsed : null)
+      if (!useRows && !t) {
         error =
           'Nem sikerült szöveget felismerni az okmányképen. Próbálj élesebb képet vagy tölts fel .txt / .csv exportot a „Dokumentum / kép” módban.'
         return
       }
-      const parsed = tryParseSegmentRowsFromText(t)
-      if (parsed && parsed.length > 0) {
+      if (useRows && useRows.length > 0) {
         const next = [...parcelBlocks]
         const cur = next[blockIndex]
         if (cur) {
-          next[blockIndex] = { ...cur, rows: parsed.map((r) => ({ ...r })) }
+          next[blockIndex] = { ...cur, rows: useRows.map((r) => ({ ...r })) }
           parcelBlocks = next
         }
+        coordText = rowsToLineText(useRows)
         coordSubMode = 'table'
+        tryLockAfterImport()
       } else {
         error =
-          'A felismert szövegből nem sikerült szegmenssorokat kinyerni (6 oszlop: punct început, X, Y, punct sfârșit, X, Y). Ellenőrizd a fotó minőségét, vagy írd be a táblát kézzel.'
+          'A Lungime segmente táblából nem sikerült szegmenssorokat kiolvasni. Próbálj élesebb képet, szöveges exportot, vagy írd be a táblát kézzel.'
       }
     } catch {
       error = 'Az okmány-OCR futtatása sikertelen — próbáld újra.'
@@ -342,19 +480,23 @@
     beginOcrSession()
     error = null
     try {
-      const { createWorker } = await import('tesseract.js')
-      const w = await createWorker(['ron', 'eng'])
-      const {
-        data: { text },
-      } = await w.recognize(file)
-      await w.terminate()
-      const t = text?.trim() ?? ''
-      if (!t) {
+      const { text: t, apiRows } = await extractTextFromImageFilePreferAi(file)
+      if (apiRows && apiRows.length > 0) {
+        coordText = rowsToLineText(apiRows)
+        parcelBlocks = [
+          { id: newParcelId(), rows: apiRows.map((r) => ({ ...r })), photoDataUrls: [null, null] },
+        ]
+        coordSubMode = 'table'
+        tryLockAfterImport()
+        return
+      }
+      if (!t?.trim()) {
         error =
           'Nem sikerült szöveget felismerni a képen. Próbálj élesebb fotót, nagyobb kontrasztot, vagy tölts fel szöveges (.txt/.csv) exportot.'
         return
       }
       applyFileContent(t)
+      tryLockAfterImport()
     } catch {
       error = 'Az OCR futtatása sikertelen — próbáld újra vagy használj szöveges fájlt.'
     } finally {
@@ -364,6 +506,11 @@
 
   function onFilePick(ev: Event): void {
     const input = ev.currentTarget as HTMLInputElement
+    if (fieldImportLocked) {
+      error = 'Ehhez a földhöz már feltöltöttél fájlt vagy képet; új import nem lehetséges.'
+      input.value = ''
+      return
+    }
     const file = input.files?.[0]
     if (!file) return
     if (file.type.startsWith('image/')) {
@@ -381,6 +528,7 @@
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : ''
       applyFileContent(text)
+      tryLockAfterImport()
     }
     reader.onerror = () => {
       error = 'A fájl nem olvasható.'
@@ -388,6 +536,40 @@
     reader.readAsText(file, 'UTF-8')
     input.value = ''
   }
+
+  function selectAddMethod(mode: 'coords' | 'file' | 'draw'): void {
+    if (mode === 'file' && fieldImportLocked) {
+      error =
+        'Ehhez a földhöz már van feltöltött okmány vagy fájl. Új import: térkép ürítése (új munkamenet).'
+      addMethodMenuOpen = false
+      return
+    }
+    error = null
+    showFormPanel = true
+    inputMode = mode
+    addMethodMenuOpen = false
+    if (isMobile) mobileTab = 'fields'
+    void tick().then(() => {
+      document.querySelector('.map-form .input-mode')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  $effect(() => {
+    if (!addMethodMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (addMethodFabEl && !addMethodFabEl.contains(t)) addMethodMenuOpen = false
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') addMethodMenuOpen = false
+    }
+    document.addEventListener('mousedown', onDown, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  })
 
   function goToMapDraw(): void {
     error = null
@@ -416,6 +598,11 @@
 
   function finishDrawPolygon(): void {
     error = null
+    if (fieldImportLocked && parcelBlocks.length >= 1) {
+      error =
+        'Már van feltöltött vagy megadott föld — új parcellát nem lehet ehhez rajzolni. Ürítsd a térképet új munkamenethez.'
+      return
+    }
     if (drawLatLngs.length < 3) {
       error = 'Legalább 3 pont kell a poligonhoz.'
       return
@@ -487,7 +674,7 @@
 
   $effect(() => {
     if (!map) return
-    if (!isMobile || mobileTab === 'map') {
+    if (!isMobile || mobileTab === 'map' || !showFormPanel) {
       const id = requestAnimationFrame(() => map?.invalidateSize())
       const t = window.setTimeout(() => map?.invalidateSize(), 220)
       return () => {
@@ -522,6 +709,7 @@
   })
 
   onDestroy(() => {
+    void terminateOcrEngine()
     map?.remove()
     map = undefined
     parcelLayer = undefined
@@ -531,11 +719,12 @@
 
 <div
   class="map-shell"
-  class:shell-mobile-fields={isMobile && mobileTab === 'fields'}
-  class:shell-mobile-map={isMobile && mobileTab === 'map'}
+  class:shell-mobile-fields={isMobile && showFormPanel && mobileTab === 'fields'}
+  class:shell-mobile-map={isMobile && (!showFormPanel || mobileTab === 'map')}
 >
   <div
     class="map-panel agri-panel"
+    class:map-panel-hidden={!showFormPanel}
     class:panel-hidden-mobile={isMobile && mobileTab === 'map'}
   >
     <div class="agri-panel-inner">
@@ -562,16 +751,27 @@
               aria-pressed={inputMode === 'coords'}
               onclick={() => (inputMode = 'coords')}
             >
-              Beírni / beilleszteni
+              insert
             </button>
             <button
               type="button"
               class="mode-btn"
               class:active={inputMode === 'file'}
               aria-pressed={inputMode === 'file'}
-              onclick={() => (inputMode = 'file')}
+              disabled={fieldImportLocked}
+              title={fieldImportLocked
+                ? 'Új import nem lehetséges — ürítsd a térképet.'
+                : undefined}
+              onclick={() => {
+                if (fieldImportLocked) {
+                  error =
+                    'Ehhez a földhöz már van feltöltött okmány vagy fájl. Új import: térkép ürítése (új munkamenet).'
+                  return
+                }
+                inputMode = 'file'
+              }}
             >
-              Kép vagy fájl (OCR)
+              import
             </button>
             <button
               type="button"
@@ -580,7 +780,7 @@
               aria-pressed={inputMode === 'draw'}
               onclick={() => (inputMode = 'draw')}
             >
-              Térképen berajzolni
+              draw
             </button>
           </div>
         </div>
@@ -589,25 +789,38 @@
           <div class="file-panel file-panel-soft">
             <p class="file-panel-hint">
               <strong>Szöveg</strong> (.txt / .csv): ha 6 oszlop van soronként, kitöltjük a táblát.
-              <strong>Kép</strong> (fénykép, okmány): OCR kiolvassa; az alábbi táblát ellenőrizd, mielőtt a térképen
-              megjelenítenéd. Hosszú záróvonal: <strong>1. és 2. lap</strong> (két képfeltöltő).
+              <strong>Kép</strong> (fénykép, okmány):
+              {#if hasBackendForAi}
+                a szerver <strong>AI</strong> (Gemini ingyenes kvóta vagy helyi Ollama) próbálkozik előbb a táblával;
+                ha nincs elérhető, <strong>Tesseract</strong> (böngésző). Az alábbi táblát ellenőrizd.
+              {:else}
+                Tesseract (böngésző) kiolvassa; az alábbi táblát ellenőrizd, mielőtt a térképen megjelenítenéd.
+              {/if}
+              Hosszú záróvonal: <strong>1. és 2. lap</strong> (két képfeltöltő).
             </p>
+            {#if fieldImportLocked}
+              <p class="file-panel-locked-hint" role="status">
+                Ehhez a földhöz már feltöltöttél érvényes adatot — új fájl vagy kép importja nem lehetséges. Új
+                munkamenet: <strong>Térkép ürítése</strong>.
+              </p>
+            {/if}
             {#if ocrBusy}
               <p class="ocr-status" aria-live="polite">Kép feldolgozása (OCR)…</p>
             {/if}
-            <label class="btn btn-upload">
+            <label class="btn btn-upload" class:btn-upload-disabled={fieldImportLocked}>
               <span class="btn-upload-icon" aria-hidden="true">📄</span>
               Fájl vagy kép kiválasztása
               <input
                 type="file"
                 accept=".txt,.csv,.coord,text/plain,image/*,application/octet-stream"
                 class="file-hidden"
+                disabled={fieldImportLocked}
                 onchange={onFilePick}
               />
             </label>
             <p class="file-panel-after ocr-table-hint" role="status">
-              Az OCR (vagy a fájl) után itt látod a <strong>generált szegmenstáblát</strong> — javítsd, ha kell, majd
-              „Megjelenítés a térképen”.
+              A térkép a táblázat / nyers szöveg alapján <strong>automatikusan</strong> frissül. A gomb a nézethez
+              közelít.
             </p>
           </div>
         {/if}
@@ -677,30 +890,33 @@
                               class="parcel-photo-thumb"
                             />
                             <div class="parcel-photo-actions">
-                              <label class="btn btn-soft parcel-photo-replace">
+                              <label class="btn btn-soft parcel-photo-replace" class:btn-upload-disabled={fieldImportLocked}>
                                 Cseréje
                                 <input
                                   type="file"
                                   accept="image/*"
                                   class="file-hidden"
+                                  disabled={fieldImportLocked}
                                   onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
                                 />
                               </label>
                               <button
                                 type="button"
                                 class="btn-text"
+                                disabled={fieldImportLocked}
                                 onclick={() => setParcelPhoto(bi, slot as 0 | 1, null)}>Eltávolítás</button
                               >
                             </div>
                           </div>
                         {:else}
-                          <label class="btn btn-soft parcel-photo-btn">
+                          <label class="btn btn-soft parcel-photo-btn" class:btn-upload-disabled={fieldImportLocked}>
                             <span class="parcel-photo-icon" aria-hidden="true">📷</span>
                             Kép feltöltése
                             <input
                               type="file"
                               accept="image/*"
                               class="file-hidden"
+                              disabled={fieldImportLocked}
                               onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
                             />
                           </label>
@@ -781,7 +997,15 @@
             </section>
           {/each}
 
-          <button type="button" class="btn btn-outline-dashed" onclick={addParcel}>+ Új parcella (külön föld)</button>
+          <button
+            type="button"
+            class="btn btn-outline-dashed"
+            disabled={fieldImportLocked}
+            title={fieldImportLocked ? 'Új parcella: előbb ürítsd a térképet.' : undefined}
+            onclick={addParcel}
+          >
+            + Új parcella (külön föld)
+          </button>
         {:else if inputMode === 'coords' && coordSubMode === 'raw'}
           <label class="map-label" for="coord-input">Nyers lista — E, N (méter; több parcella: <code>---</code>)</label>
           <textarea
@@ -803,8 +1027,33 @@
           <p class="coord-error" role="alert">{error}</p>
         {/if}
 
+        <div class="save-block">
+          <label class="map-label" for="field-save-name">Föld mentése</label>
+          <div class="save-row-inner">
+            <input
+              id="field-save-name"
+              class="cell-in save-name-input"
+              type="text"
+              bind:value={fieldSaveName}
+              placeholder="Név (pl. szőlő, dűlő)"
+              maxlength="120"
+            />
+            <button
+              type="button"
+              class="btn btn-primary-agri"
+              onclick={() => void saveFieldToBackend()}
+              disabled={saveBusy}
+            >
+              {saveBusy ? 'Mentés…' : 'Mentés'}
+            </button>
+          </div>
+          {#if saveMessage}
+            <p class="save-ok" role="status">{saveMessage} <a href="#/saved">Mentések megnyitása</a></p>
+          {/if}
+        </div>
+
         <div class="map-actions">
-          <button type="button" class="btn btn-primary-agri" onclick={drawAll}>Megjelenítés a térképen</button>
+          <button type="button" class="btn btn-primary-agri" onclick={drawAll}>Közelítés a földre</button>
           <button type="button" class="btn btn-ghost-agri" onclick={clearParcel}>Térkép ürítése</button>
         </div>
       </div>
@@ -849,9 +1098,67 @@
 
   <div class="map-stage">
     <div class="map-canvas" bind:this={container} role="application" aria-label="Térkép"></div>
+    {#if showMapAddFab}
+      <div class="map-add-fab-host" bind:this={addMethodFabEl}>
+        <button
+          type="button"
+          class="map-add-fab"
+          aria-label="Parcella hozzáadása — módszer választása"
+          aria-expanded={addMethodMenuOpen}
+          aria-haspopup="true"
+          aria-controls="map-add-method-menu"
+          id="map-add-fab-button"
+          onclick={() => (addMethodMenuOpen = !addMethodMenuOpen)}
+        >
+          <span class="map-add-fab-icon" aria-hidden="true">+</span>
+        </button>
+        {#if addMethodMenuOpen}
+          <ul
+            id="map-add-method-menu"
+            class="map-add-menu"
+            role="menu"
+            aria-labelledby="map-add-fab-button"
+          >
+            <li role="none">
+              <button
+                type="button"
+                class="map-add-menu-item"
+                role="menuitem"
+                onclick={() => selectAddMethod('coords')}
+              >
+                <span class="map-add-menu-text">insert</span>
+              </button>
+            </li>
+            <li role="none">
+              <button
+                type="button"
+                class="map-add-menu-item"
+                class:map-add-menu-item-disabled={fieldImportLocked}
+                role="menuitem"
+                disabled={fieldImportLocked}
+                aria-disabled={fieldImportLocked}
+                onclick={() => selectAddMethod('file')}
+              >
+                <span class="map-add-menu-text">import</span>
+              </button>
+            </li>
+            <li role="none">
+              <button
+                type="button"
+                class="map-add-menu-item"
+                role="menuitem"
+                onclick={() => selectAddMethod('draw')}
+              >
+                <span class="map-add-menu-text">draw</span>
+              </button>
+            </li>
+          </ul>
+        {/if}
+      </div>
+    {/if}
   </div>
 
-  {#if isMobile}
+  {#if isMobile && showFormPanel}
     <nav class="map-bottom-tabs" aria-label="Parcella adatok és térkép">
       <button
         type="button"
@@ -1131,6 +1438,12 @@
     color: #5c3d4d;
   }
 
+  .btn-text:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
   .table-scroll {
     overflow-x: auto;
     margin: 0 -0.25rem;
@@ -1297,6 +1610,11 @@
     color: #3d4a3e;
   }
 
+  .btn-outline-dashed:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
   .coord-input-soft {
     border-radius: 14px;
     border: 1px solid rgba(160, 150, 140, 0.4);
@@ -1330,6 +1648,32 @@
 
   .btn-upload:hover {
     filter: brightness(1.03);
+  }
+
+  .btn-upload-disabled,
+  .btn-upload:has(input:disabled) {
+    opacity: 0.55;
+    pointer-events: none;
+    cursor: not-allowed;
+  }
+
+  .file-panel-locked-hint {
+    margin: 0 0 0.65rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: 10px;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: #5a4038;
+    background: rgba(200, 160, 120, 0.2);
+    border: 1px solid rgba(160, 120, 90, 0.35);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .file-panel-locked-hint {
+      color: #d4c4b8;
+      background: rgba(80, 60, 45, 0.35);
+      border-color: rgba(140, 110, 85, 0.4);
+    }
   }
 
   .btn-upload-icon {
@@ -1430,6 +1774,43 @@
     }
   }
 
+  .save-block {
+    margin-top: 0.5rem;
+    margin-bottom: 0.5rem;
+    padding: 0.75rem 0 0.25rem;
+    border-top: 1px solid rgba(100, 120, 100, 0.2);
+  }
+
+  .save-row-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .save-name-input {
+    flex: 1 1 12rem;
+    min-width: 0;
+    max-width: 22rem;
+  }
+
+  .save-ok {
+    margin: 0.4rem 0 0;
+    font-size: 0.85rem;
+    color: #3d5c48;
+  }
+
+  .save-ok a {
+    color: #2d6a4f;
+    font-weight: 600;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .save-ok {
+      color: #a8c4a8;
+    }
+  }
+
   .map-actions {
     display: flex;
     flex-wrap: wrap;
@@ -1495,6 +1876,11 @@
   .mode-btn.active {
     background: linear-gradient(180deg, rgba(200, 220, 200, 0.65) 0%, rgba(220, 235, 218, 0.5) 100%);
     color: var(--text-h, #0d0b12);
+  }
+
+  .mode-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   @media (prefers-color-scheme: dark) {
@@ -1573,6 +1959,10 @@
   }
 
   .panel-hidden-mobile {
+    display: none !important;
+  }
+
+  .map-panel-hidden {
     display: none !important;
   }
 
@@ -1691,5 +2081,114 @@
     .map-bottom-tabs {
       display: none;
     }
+  }
+
+  .map-add-fab-host {
+    position: absolute;
+    top: 0.65rem;
+    right: 0.65rem;
+    z-index: 1100;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.35rem;
+    pointer-events: none;
+  }
+
+  .map-add-fab-host > * {
+    pointer-events: auto;
+  }
+
+  .map-add-fab {
+    width: 3rem;
+    height: 3rem;
+    border: none;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #5a8f6a 0%, #7aaf88 100%);
+    color: #fff;
+    font-size: 1.65rem;
+    font-weight: 300;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow:
+      0 4px 16px rgba(45, 90, 60, 0.45),
+      0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+    transition:
+      transform 0.15s ease,
+      filter 0.15s ease;
+  }
+
+  .map-add-fab:hover {
+    filter: brightness(1.06);
+    transform: scale(1.04);
+  }
+
+  .map-add-fab:focus-visible {
+    outline: 2px solid var(--accent, #2d6a4f);
+    outline-offset: 3px;
+  }
+
+  .map-add-fab-icon {
+    display: block;
+    margin-top: -2px;
+  }
+
+  .map-add-menu {
+    margin: 0;
+    padding: 0.35rem 0;
+    list-style: none;
+    min-width: min(17.5rem, calc(100vw - 2rem));
+    border-radius: 14px;
+    background: var(--nav-bg, #fff);
+    border: 1px solid rgba(90, 118, 90, 0.28);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.14);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .map-add-menu {
+      background: var(--nav-bg, #18191f);
+      border-color: rgba(120, 140, 120, 0.35);
+    }
+  }
+
+  .map-add-menu-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    width: 100%;
+    padding: 0.65rem 1rem;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    transition: background 0.12s ease;
+  }
+
+  .map-add-menu-item:hover,
+  .map-add-menu-item:focus-visible {
+    background: color-mix(in srgb, var(--accent, #2d6a4f) 12%, transparent);
+  }
+
+  .map-add-menu-item:focus-visible {
+    outline: none;
+  }
+
+  .map-add-menu-item-disabled,
+  .map-add-menu-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
+  .map-add-menu-text {
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--text-h, #0d0b12);
   }
 </style>

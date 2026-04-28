@@ -108,7 +108,11 @@ const CHAIN_TOL = 1.0
 export function tryParseSegmentRowsFromText(text: string): SegmentRowData[] | null {
   const strict = tryParseSegmentRowsFromTextStrict(text)
   if (strict) return strict
-  return tryParseLungimeOcrNNEE(text)
+  const nnEe = tryParseLungimeOcrNNEE(text)
+  if (nnEe) return nnEe
+  const fuzzy = tryParseSegmentRowsFuzzyTokenWalk(text)
+  if (fuzzy && fuzzy.length > 0) return fuzzy
+  return tryParseSegmentRowsFuzzyByLines(text)
 }
 
 function tryParseSegmentRowsFromTextStrict(text: string): SegmentRowData[] | null {
@@ -194,7 +198,10 @@ function tryParseLungimeOcrNNEE(text: string): SegmentRowData[] | null {
     if (!t || t.startsWith('#')) continue
     if (/^lungime\b/i.test(t) && t.length < 30) continue
     if (/valorile\s+lungimilor/i.test(t)) continue
-    if (/^x[\/\s]y/i.test(t)) continue
+    if (/^1\)\s*valorile/i.test(t)) continue
+    if (/\bx[\/\s]?\s*y\b/i.test(t) && /\bsegment\b/i.test(t)) continue
+    if (/^=\s*\(?\s*m\s*\)?/i.test(t)) continue
+    if (/^x[\/\s]y/i.test(t) && t.length < 20) continue
 
     const bigs = extractBigCoordsFromLine(t)
     if (bigs.length < 2) continue
@@ -271,6 +278,213 @@ function tryParseLungimeOcrNNEE(text: string): SegmentRowData[] | null {
     })
   }
   return rows
+}
+
+/** 10–2000 m tipikus; csak tizedes jelekkel, hogy „431” pontszám/ezres ne legyen hossz */
+function isLikelySegmentLengthMeters(token: string): boolean {
+  if (isSmallPointId(token)) return false
+  const t = token.replace(/^[=~]/, '')
+  if (!/\d[.,]\d/.test(t) && !/[.,]\d/.test(t)) return false
+  const n = parseStereoNumber(t)
+  if (n === null) return false
+  return n > 0.05 && n < 2_000
+}
+
+function isSmallPointId(token: string): boolean {
+  const t = token.replace(/^[#*•]/, '')
+  if (!/^\d{1,3}$/.test(t)) return false
+  const v = Number.parseInt(t, 10)
+  return v >= 1 && v <= 999
+}
+
+function isStereoishCoordValue(n: number): boolean {
+  return n >= COORD_LO && n < 800_000
+}
+
+/**
+ * Tördelt OCR: egész dokumentum tokenjein csúszó ablak
+ * (Punct început, E, N, Punct sfârșit, E, N). Opcionális „Lungime (m)” a sor végén vagy n1–p2 között.
+ */
+function tryParseSegmentRowsFuzzyTokenWalk(text: string): SegmentRowData[] | null {
+  const tokens = tokenizeSegmentOcrText(text)
+  if (tokens.length < 6) return null
+  const rows: SegmentRowData[] = []
+  let i = 0
+  const seen = new Set<string>()
+  while (i + 5 < tokens.length) {
+    if (!isSmallPointId(tokens[i]!)) {
+      i += 1
+      continue
+    }
+    const pi = tokens[i]!.replace(/^[#*•]/, '')
+    const e1s = cleanCoordToken(tokens[i + 1]!)
+    const n1s = cleanCoordToken(tokens[i + 2]!)
+    let k = i + 3
+    if (k >= tokens.length) break
+    if (isLikelySegmentLengthMeters(tokens[k]!)) k += 1
+    if (k >= tokens.length) {
+      i += 1
+      continue
+    }
+    if (!isSmallPointId(tokens[k]!)) {
+      i += 1
+      continue
+    }
+    const ps = tokens[k]!.replace(/^[#*•]/, '')
+    if (k + 2 >= tokens.length) break
+    const e2s = cleanCoordToken(tokens[k + 1]!)
+    const n2s = cleanCoordToken(tokens[k + 2]!)
+    const e1 = parseStereoNumber(e1s)
+    const n1 = parseStereoNumber(n1s)
+    const e2 = parseStereoNumber(e2s)
+    const n2 = parseStereoNumber(n2s)
+    if (e1 === null || n1 === null || e2 === null || n2 === null) {
+      i += 1
+      continue
+    }
+    if (
+      !isStereoishCoordValue(e1) ||
+      !isStereoishCoordValue(n1) ||
+      !isStereoishCoordValue(e2) ||
+      !isStereoishCoordValue(n2)
+    ) {
+      i += 1
+      continue
+    }
+    const key = `${e1.toFixed(2)},${n1.toFixed(2)}|${e2.toFixed(2)},${n2.toFixed(2)}`
+    if (seen.has(key)) {
+      i = k + 3
+      continue
+    }
+    seen.add(key)
+    rows.push({
+      punctInceput: pi,
+      startE: e1s,
+      startN: n1s,
+      punctSfarsit: ps,
+      endE: e2s,
+      endN: n2s,
+    })
+    i = k + 3
+  }
+  return rows.length > 0 ? rows : null
+}
+
+function cleanCoordToken(s: string): string {
+  return s
+    .replace(/^[XxYy][:\s]*/u, '')
+    .replace(/^[|]|[|]$/g, '')
+    .replace(/^[=~]/, '')
+    .trim()
+}
+
+function tokenizeSegmentOcrText(text: string): string[] {
+  const noNotes = text
+    .split(/\r?\n/)
+    .map((line) => {
+      const t = line.trim()
+      if (/^lungime\b/i.test(t) && t.length < 40) return ''
+      if (/valorile\s+lungimilor/i.test(t)) return ''
+      if (/^x[\/\s]y/i.test(t) && t.length < 20) return ''
+      if (/punct\s+(î|i)nceput/i.test(t)) return ''
+      if (/^segment\b/i.test(t) && t.length < 20) return ''
+      if (/^1\)\s*valorile/i.test(t)) return ''
+      if (/\bx[\/\s]?\s*y\b/i.test(t) && /\bsegment\b/i.test(t)) return ''
+      return line
+    })
+    .join('\n')
+  const parts: string[] = []
+  for (const raw of noNotes.split(/[\s\t|]+/)) {
+    const t = raw.replace(/[()[\]]/g, ' ').trim()
+    if (t) parts.push(t)
+  }
+  return parts
+}
+
+type SegmentAt = { row: SegmentRowData; end: number }
+
+function tryFirstSegmentAt(tokens: string[], start: number): SegmentAt | null {
+  for (let s = start; s + 5 < tokens.length; s += 1) {
+    if (!isSmallPointId(tokens[s]!)) continue
+    const pi = tokens[s]!.replace(/^[#*•]/, '')
+    const e1s = cleanCoordToken(tokens[s + 1]!)
+    const n1s = cleanCoordToken(tokens[s + 2]!)
+    let p2 = s + 3
+    if (isLikelySegmentLengthMeters(tokens[p2]!)) p2 += 1
+    if (p2 + 2 >= tokens.length) continue
+    if (!isSmallPointId(tokens[p2]!)) continue
+    const ps = tokens[p2]!.replace(/^[#*•]/, '')
+    const e2s = cleanCoordToken(tokens[p2 + 1]!)
+    const n2s = cleanCoordToken(tokens[p2 + 2]!)
+    const e1 = parseStereoNumber(e1s)
+    const n1 = parseStereoNumber(n1s)
+    const e2 = parseStereoNumber(e2s)
+    const n2 = parseStereoNumber(n2s)
+    if (e1 === null || n1 === null || e2 === null || n2 === null) continue
+    if (
+      !isStereoishCoordValue(e1) ||
+      !isStereoishCoordValue(n1) ||
+      !isStereoishCoordValue(e2) ||
+      !isStereoishCoordValue(n2)
+    ) {
+      continue
+    }
+    return {
+      row: {
+        punctInceput: pi,
+        startE: e1s,
+        startN: n1s,
+        punctSfarsit: ps,
+        endE: e2s,
+        endN: n2s,
+      },
+      end: p2 + 3,
+    }
+  }
+  return null
+}
+
+/**
+ * Soronként 6+ token „p1 e1 n1 p2 e2 n2 [hossz]” — egy hosszú sorból több szegmens.
+ */
+function tryParseSegmentRowsFuzzyByLines(text: string): SegmentRowData[] | null {
+  const lines = text.split(/\r?\n/)
+  const out: SegmentRowData[] = []
+  const seen = new Set<string>()
+  for (const line of lines) {
+    const t = line.trim()
+    if (!t || t.startsWith('#')) continue
+    if (/^lungime\b/i.test(t) && t.length < 50) continue
+    if (/^punct\s/i.test(t) && t.length < 30) continue
+    const rawTok = t.split(/[\s\t|;]+/).filter(Boolean)
+    if (rawTok.length < 6) continue
+    const cands: string[] = rawTok.map((x) => cleanCoordToken(x))
+    let i = 0
+    while (i < cands.length) {
+      const hit = tryFirstSegmentAt(cands, i)
+      if (!hit) {
+        i += 1
+        continue
+      }
+      const e1 = parseStereoNumber(hit.row.startE)
+      const n1 = parseStereoNumber(hit.row.startN)
+      const e2 = parseStereoNumber(hit.row.endE)
+      const n2 = parseStereoNumber(hit.row.endN)
+      if (e1 === null || n1 === null || e2 === null || n2 === null) {
+        i = hit.end
+        continue
+      }
+      const key = `${e1.toFixed(2)},${n1.toFixed(2)}|${e2.toFixed(2)},${n2.toFixed(2)}`
+      if (seen.has(key)) {
+        i = hit.end
+        continue
+      }
+      seen.add(key)
+      out.push(hit.row)
+      i = hit.end
+    }
+  }
+  return out.length > 0 ? out : null
 }
 
 function fmtStereoCoord(x: number): string {

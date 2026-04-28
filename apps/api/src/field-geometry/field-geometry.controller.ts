@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -6,13 +7,20 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common'
+import { FileInterceptor } from '@nestjs/platform-express'
+import { DocumentExtractionService } from './document-extraction.service'
 import { CreateFieldStereo70Dto } from './dto/create-field-stereo70.dto'
 import { FieldGeometryService } from './field-geometry.service'
 
 @Controller('field-geometry')
 export class FieldGeometryController {
-  constructor(private readonly fieldGeometryService: FieldGeometryService) {}
+  constructor(
+    private readonly fieldGeometryService: FieldGeometryService,
+    private readonly documentExtraction: DocumentExtractionService,
+  ) {}
 
   /** Új Stereo70 bevitel + azonnali WGS84 GeoJSON mentés (1:1). */
   @Post('stereo70')
@@ -45,5 +53,45 @@ export class FieldGeometryController {
   @Delete('stereo70/:id')
   removeStereo70(@Param('id', ParseUUIDPipe) id: string) {
     return this.fieldGeometryService.removeStereo70(id)
+  }
+
+  /**
+   * Képből (Carte funciară / szegmenttábla) — Gemini ingyenes kvóta (GEMINI_API_KEY)
+   * vagy helyi Ollama látomás modell (OLLAMA_URL). Ha nincs semmi, 200 + ok:false → kliens Tesseract.
+   */
+  @Post('document-extract')
+  @UseInterceptors(
+    FileInterceptor('image', {
+      limits: { fileSize: 12 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        const m = file.mimetype
+        const ok =
+          m === 'image/jpeg' ||
+          m === 'image/png' ||
+          m === 'image/webp' ||
+          m === 'image/gif' ||
+          m === 'image/jpg'
+        if (!ok) {
+          return cb(
+            new BadRequestException(
+              'Csak kép: JPEG, PNG, WebP vagy GIF.',
+            ) as Error,
+            false,
+          )
+        }
+        return cb(null, true)
+      },
+    }),
+  )
+  documentExtract(
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Feltöltendő: image mező, max 12 MB.')
+    }
+    return this.documentExtraction.extractFromImageBuffer(
+      file.buffer,
+      file.mimetype,
+    )
   }
 }

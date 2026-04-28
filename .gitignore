@@ -1,6 +1,6 @@
 # Dependencies
 apps/api/node_modules/
-apps/mobile/node_modules/
+apps/web/node_modules/
 
 # Build / output
 dist/

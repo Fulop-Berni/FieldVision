@@ -26,15 +26,19 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-fieldvision}
       DATABASE_NAME: ${DATABASE_NAME:-fieldvision}
       PORT: ${PORT:-3000}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-flash}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-llava:7b}
     ports:
       - '${PORT:-3000}:3000'
     depends_on:
       db:
         condition: service_healthy
 
-  mobile:
+  web:
     build:
-      context: ./apps/mobile
+      context: ./apps/web
       dockerfile: Dockerfile
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:3000}
