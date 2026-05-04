@@ -1,7 +1,17 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte'
   import { goto } from '$app/navigation'
-  import { getSavedField, saveField } from './fieldGeometryApi'
+  import {
+    clearMapSessionClearedMark,
+    getActiveMapFieldId,
+    getSavedField,
+    listSavedFields,
+    markMapSessionCleared,
+    saveField,
+    setActiveMapFieldId,
+    wasMapSessionCleared,
+  } from './fieldGeometryApi'
+  import type { SavedFieldSummary } from './fieldGeometryApi'
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
   import iconUrl from 'leaflet/dist/images/marker-icon.png'
@@ -24,14 +34,21 @@
     rowsToLineText,
   } from './documentExtractApi'
   import { terminateOcrEngine } from './tesseractOcr'
+  import { CROP_STYLE, DEMO_FIELDS, type DemoField } from './demoData'
 
   let { loadFieldId = undefined }: { loadFieldId?: string } = $props()
 
-  L.Icon.Default.mergeOptions({
+  const defaultMarkerIcon = L.icon({
     iconUrl,
     iconRetinaUrl,
     shadowUrl,
+    iconSize: [25, 41],
+    iconAnchor: [12, 41],
+    popupAnchor: [1, -34],
+    tooltipAnchor: [16, -28],
+    shadowSize: [41, 41],
   })
+  L.Marker.prototype.options.icon = defaultMarkerIcon
 
   const ISTVANHAZA: [number, number] = [46.3926786, 24.1052410]
   const VILLAGE_ZOOM = 14
@@ -54,8 +71,11 @@
 
   let container: HTMLDivElement | undefined = $state()
   let map: L.Map | undefined
+  let demoFieldsLayer: L.LayerGroup | undefined
   let parcelLayer: L.LayerGroup | undefined
   let drawOverlayGroup: L.LayerGroup | undefined
+  let tileOsm: L.TileLayer | undefined
+  let tileSat: L.TileLayer | undefined
   let coordText = $state(PLACEHOLDER)
   let error = $state<string | null>(null)
   let isMobile = $state(false)
@@ -74,8 +94,82 @@
   let fieldSaveName = $state('')
   let saveBusy = $state(false)
   let saveMessage = $state<string | null>(null)
-  /** Okmány / fájl / OCR / mentett betöltés után: nincs új import, nincs új parcella */
-  let fieldImportLocked = $state(false)
+
+  let mapChromeSatellite = $state(true)
+  let fieldListOpen = $state(true)
+  let gridOverlayOn = $state(false)
+  let cursorLabel = $state('—')
+  let hoverParcel = $state<DemoField | null>(null)
+  let hoverParcelPos = $state({ x: 0, y: 0 })
+
+  function setBaseLayer(satellite: boolean): void {
+    if (!map || !tileOsm || !tileSat) return
+    mapChromeSatellite = satellite
+    if (satellite) {
+      map.removeLayer(tileOsm)
+      tileSat.addTo(map)
+    } else {
+      map.removeLayer(tileSat)
+      tileOsm.addTo(map)
+    }
+  }
+
+  function paintDemoParcels(): void {
+    if (!map || !demoFieldsLayer) return
+    demoFieldsLayer.clearLayers()
+    for (const f of DEMO_FIELDS) {
+      const st = CROP_STYLE[f.cropKey]
+      const poly = L.polygon(f.ringLatLng, {
+        color: st.stroke,
+        weight: 2,
+        fillColor: st.stroke,
+        fillOpacity: 0.38,
+      }).addTo(demoFieldsLayer)
+      poly.bindTooltip(
+        `<div class="fv-lp-title">${f.id}</div><div class="fv-lp-sub">${f.cropType} · ${f.sizeHa} ha</div>`,
+        {
+          permanent: true,
+          direction: 'center',
+          className: 'fv-lp-tt',
+        },
+      )
+      poly.on('mouseover', (e: L.LeafletMouseEvent) => {
+        hoverParcel = f
+        hoverParcelPos = { x: e.originalEvent.clientX + 14, y: e.originalEvent.clientY + 14 }
+      })
+      poly.on('mousemove', (e: L.LeafletMouseEvent) => {
+        if (hoverParcel?.id === f.id) {
+          hoverParcelPos = { x: e.originalEvent.clientX + 14, y: e.originalEvent.clientY + 14 }
+        }
+      })
+      poly.on('mouseout', () => {
+        if (hoverParcel?.id === f.id) hoverParcel = null
+      })
+    }
+  }
+
+  function zoomStep(delta: number): void {
+    if (!map) return
+    if (delta > 0) map.zoomIn()
+    else map.zoomOut()
+  }
+
+  function demoFieldsBounds(): L.LatLngBounds {
+    let b = L.latLngBounds(DEMO_FIELDS[0]!.ringLatLng[0], DEMO_FIELDS[0]!.ringLatLng[0])
+    for (const f of DEMO_FIELDS) {
+      for (const p of f.ringLatLng) {
+        b = b.extend(p)
+      }
+    }
+    return b
+  }
+
+  function openAddFieldPanel(): void {
+    showFormPanel = true
+    if (isMobile) mobileTab = 'fields'
+    inputMode = 'coords'
+    addMethodMenuOpen = false
+  }
 
   /** Import mód: kiválasztott képek — OCR csak a „Tábla kiolvasása” gombra */
   let pendingImportImages = $state<{ file: File; url: string }[]>([])
@@ -114,11 +208,11 @@
   ])
 
   const PARCEL_COLORS = [
-    { stroke: '#2d4a3e', fill: '#6b9b7a' },
-    { stroke: '#3d5a4a', fill: '#8fbc8f' },
-    { stroke: '#5c4a3a', fill: '#c4a574' },
-    { stroke: '#4a3d5c', fill: '#a896c8' },
-    { stroke: '#2a4a5a', fill: '#7eb8c9' },
+    { stroke: '#2f5238', fill: '#7dae82' },
+    { stroke: '#4a6238', fill: '#a8c678' },
+    { stroke: '#6b5c32', fill: '#d4b87a' },
+    { stroke: '#3d5a50', fill: '#8bc4a8' },
+    { stroke: '#3a4f5c', fill: '#91b8c9' },
   ]
 
   function rowLengthLabel(row: SegmentRowData): string {
@@ -172,11 +266,6 @@
         map.fitBounds(u.pad(0.1))
       }
     }
-  }
-
-  function tryLockAfterImport(): void {
-    const cr = collectRingsFromForm()
-    if (cr.ok) fieldImportLocked = true
   }
 
   /** Űrlap → térkép; hibaüzenet nélkül (élő szerkesztés); érvénytelen adatnál üres réteg */
@@ -278,13 +367,41 @@
     saveBusy = true
     try {
       const src = coordSubMode === 'raw' ? coordText : undefined
-      await saveField({ rings: cr.rings, name: fieldSaveName || 'Föld', sourceText: src })
+      const entry = await saveField({ rings: cr.rings, name: fieldSaveName || 'Föld', sourceText: src })
+      setActiveMapFieldId(entry.id)
+      clearMapSessionClearedMark()
       saveMessage = 'Elmentve. A „Mentések” fülön megtalálod.'
       fieldSaveName = ''
     } catch (e) {
       error = (e as Error).message
     } finally {
       saveBusy = false
+    }
+  }
+
+  async function applySavedFieldFromStorage(
+    f: SavedFieldSummary,
+    opts: { fitBounds: boolean; navigateToMapRoot?: boolean },
+  ): Promise<void> {
+    error = null
+    saveMessage = null
+    coordSubMode = 'table'
+    inputMode = 'coords'
+    fieldSaveName = f.name
+    parcelBlocks = f.rings.map((ring) => ({
+      id: newParcelId(),
+      rows: stereoRingToSegmentRows(ring),
+      photoDataUrls: [null, null] as [string | null, string | null],
+    }))
+    coordText = parcelBlocks.map((b) => rowsToLineText(b.rows)).join('\n\n---\n\n')
+    showFormPanel = true
+    if (isMobile) mobileTab = 'fields'
+    await tick()
+    const runFit = (): void => applyMapFromForm({ fitBounds: opts.fitBounds })
+    if (map) runFit()
+    else setTimeout(runFit, 120)
+    if (opts.navigateToMapRoot) {
+      void goto('/map', { replaceState: true, noScroll: true, keepFocus: true })
     }
   }
 
@@ -300,25 +417,9 @@
           error = 'A mentett föld nem található.'
           return
         }
-        error = null
-        saveMessage = null
-        coordSubMode = 'table'
-        inputMode = 'coords'
-        fieldSaveName = f.name
-        parcelBlocks = f.rings.map((ring) => ({
-          id: newParcelId(),
-          rows: stereoRingToSegmentRows(ring),
-          photoDataUrls: [null, null] as [string | null, string | null],
-        }))
-        coordText = parcelBlocks.map((b) => rowsToLineText(b.rows)).join('\n\n---\n\n')
-        fieldImportLocked = true
-        showFormPanel = true
-        if (isMobile) mobileTab = 'fields'
-        await tick()
-        const runFit = (): void => applyMapFromForm({ fitBounds: true })
-        if (map) runFit()
-        else setTimeout(runFit, 120)
-        void goto('/map', { replaceState: true, noScroll: true, keepFocus: true })
+        setActiveMapFieldId(f.id)
+        clearMapSessionClearedMark()
+        await applySavedFieldFromStorage(f, { fitBounds: true, navigateToMapRoot: true })
       } catch (e) {
         if (!cancelled) error = (e as Error).message
       }
@@ -332,7 +433,8 @@
     error = null
     saveMessage = null
     fieldSaveName = ''
-    fieldImportLocked = false
+    setActiveMapFieldId(null)
+    markMapSessionCleared()
     coordSubMode = 'table'
     inputMode = 'coords'
     coordText = PLACEHOLDER
@@ -350,15 +452,14 @@
     ]
     clearPendingImportImages()
     parcelLayer?.clearLayers()
-    if (map) map.setView(ISTVANHAZA, VILLAGE_ZOOM)
+    if (map) {
+      const b = demoFieldsBounds()
+      if (b.isValid()) map.fitBounds(b.pad(0.11))
+      else map.setView(ISTVANHAZA, VILLAGE_ZOOM)
+    }
   }
 
   function addParcel(): void {
-    if (fieldImportLocked) {
-      error =
-        'Ehhez a földhöz már van feltöltött adat. Új parcella: előbb ürítsd a térképet (új munkamenet).'
-      return
-    }
     parcelBlocks = [
       ...parcelBlocks,
       { id: newParcelId(), rows: [createEmptySegmentRow(), createEmptySegmentRow()], photoDataUrls: [null, null] },
@@ -483,7 +584,6 @@
         }
         coordText = rowsToLineText(useRows)
         coordSubMode = 'table'
-        tryLockAfterImport()
       } else {
         error =
           'A Lungime segmente táblából nem sikerült szegmenssorokat kiolvasni. Próbálj élesebb képet, szöveges exportot, vagy írd be a táblát kézzel.'
@@ -496,7 +596,7 @@
   }
 
   async function runPendingImportRead(): Promise<void> {
-    if (pendingImportImages.length === 0 || fieldImportLocked) return
+    if (pendingImportImages.length === 0) return
     const files = pendingImportImages.map((x) => x.file)
     beginOcrSession()
     error = null
@@ -509,7 +609,6 @@
         ]
         coordSubMode = 'table'
         clearPendingImportImages()
-        tryLockAfterImport()
         return
       }
       const t = combinedLineText?.trim() ?? ''
@@ -520,7 +619,6 @@
       }
       applyFileContent(t)
       clearPendingImportImages()
-      tryLockAfterImport()
     } catch {
       error = 'Az OCR futtatása sikertelen — próbáld újra vagy használj szöveges fájlt.'
     } finally {
@@ -538,11 +636,6 @@
 
   function onFilePick(ev: Event): void {
     const input = ev.currentTarget as HTMLInputElement
-    if (fieldImportLocked) {
-      error = 'Ehhez a földhöz már feltöltöttél fájlt vagy képet; új import nem lehetséges.'
-      input.value = ''
-      return
-    }
     const list = input.files ? Array.from(input.files) : []
     if (list.length === 0) return
 
@@ -573,7 +666,6 @@
       reader.onload = () => {
         const text = typeof reader.result === 'string' ? reader.result : ''
         applyFileContent(text)
-        tryLockAfterImport()
       }
       reader.onerror = () => {
         error = 'A fájl nem olvasható.'
@@ -602,12 +694,6 @@
   }
 
   function selectAddMethod(mode: 'coords' | 'file' | 'draw'): void {
-    if (mode === 'file' && fieldImportLocked) {
-      error =
-        'Ehhez a földhöz már van feltöltött okmány vagy fájl. Új import: térkép ürítése (új munkamenet).'
-      addMethodMenuOpen = false
-      return
-    }
     error = null
     showFormPanel = true
     inputMode = mode
@@ -662,11 +748,6 @@
 
   function finishDrawPolygon(): void {
     error = null
-    if (fieldImportLocked && parcelBlocks.length >= 1) {
-      error =
-        'Már van feltöltött vagy megadott föld — új parcellát nem lehet ehhez rajzolni. Ürítsd a térképet új munkamenethez.'
-      return
-    }
     if (drawLatLngs.length < 3) {
       error = 'Legalább 3 pont kell a poligonhoz.'
       return
@@ -757,16 +838,67 @@
     mq.addEventListener('change', syncMobile)
 
     if (container) {
-      map = L.map(container, { zoomControl: true }).setView(ISTVANHAZA, VILLAGE_ZOOM)
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      map = L.map(container, { zoomControl: false }).setView(ISTVANHAZA, VILLAGE_ZOOM)
+      tileOsm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
         maxZoom: 19,
-      }).addTo(map)
+      })
+      tileSat = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution:
+            'Tiles &copy; <a href="https://www.esri.com/">Esri</a> — Sentinel-2, aerial, CNES / Airbus',
+          maxZoom: 19,
+        },
+      )
+      tileSat.addTo(map)
+
       L.marker(ISTVANHAZA)
         .addTo(map)
         .bindPopup('<strong>Istvánháza</strong><br>Maros megye (Mureș)')
+
+      demoFieldsLayer = L.layerGroup().addTo(map)
       parcelLayer = L.layerGroup().addTo(map)
       drawOverlayGroup = L.layerGroup().addTo(map)
+
+      paintDemoParcels()
+      const db = demoFieldsBounds()
+      if (db.isValid()) {
+        map.fitBounds(db.pad(0.11))
+      }
+
+      map.on('mousemove', (e) => {
+        cursorLabel = `${e.latlng.lat.toFixed(5)}°, ${e.latlng.lng.toFixed(5)}°`
+      })
+
+      const skipRestore = Boolean(loadFieldId) || /^\/map\/load\//.test(window.location.pathname)
+      if (!skipRestore) {
+        void (async () => {
+          let id = getActiveMapFieldId()
+          if (!id && !wasMapSessionCleared()) {
+            try {
+              const list = await listSavedFields()
+              id = list[0]?.id ?? null
+              if (id) setActiveMapFieldId(id)
+            } catch {
+              return
+            }
+          }
+          if (!id) return
+          try {
+            const f = await getSavedField(id)
+            if (!f) {
+              setActiveMapFieldId(null)
+              return
+            }
+            setActiveMapFieldId(f.id)
+            clearMapSessionClearedMark()
+            await applySavedFieldFromStorage(f, { fitBounds: true, navigateToMapRoot: false })
+          } catch {
+            /* ignore */
+          }
+        })()
+      }
     }
 
     return () => mq.removeEventListener('change', syncMobile)
@@ -777,8 +909,11 @@
     void terminateOcrEngine()
     map?.remove()
     map = undefined
+    demoFieldsLayer = undefined
     parcelLayer = undefined
     drawOverlayGroup = undefined
+    tileOsm = undefined
+    tileSat = undefined
   })
 </script>
 
@@ -823,18 +958,7 @@
               class="mode-btn"
               class:active={inputMode === 'file'}
               aria-pressed={inputMode === 'file'}
-              disabled={fieldImportLocked}
-              title={fieldImportLocked
-                ? 'Új import nem lehetséges — ürítsd a térképet.'
-                : undefined}
-              onclick={() => {
-                if (fieldImportLocked) {
-                  error =
-                    'Ehhez a földhöz már van feltöltött okmány vagy fájl. Új import: térkép ürítése (új munkamenet).'
-                  return
-                }
-                inputMode = 'file'
-              }}
+              onclick={() => (inputMode = 'file')}
             >
               import
             </button>
@@ -866,29 +990,22 @@
               Több oldalas tábla: válaszd ki az összes releváns képet egy többszörös kijelöléssel (Ctrl/Cmd+katt).
               A parcella kártyán külön feltöltheted az 1–2. lapot is (max. két hely).
             </p>
-            {#if fieldImportLocked}
-              <p class="file-panel-locked-hint" role="status">
-                Ehhez a földhöz már feltöltöttél érvényes adatot — új fájl vagy kép importja nem lehetséges. Új
-                munkamenet: <strong>Térkép ürítése</strong>.
-              </p>
-            {/if}
             {#if ocrBusy}
               <p class="ocr-status" aria-live="polite">Kép feldolgozása (OCR)…</p>
             {/if}
-            <label class="btn btn-upload" class:btn-upload-disabled={fieldImportLocked}>
+            <label class="btn btn-upload">
               <span class="btn-upload-icon" aria-hidden="true">📄</span>
               Szöveg vagy kép(ek) kiválasztása
               <input
                 type="file"
                 accept=".txt,.csv,.coord,text/plain,image/*,application/octet-stream"
                 class="file-hidden"
-                disabled={fieldImportLocked}
                 multiple
                 onchange={onFilePick}
               />
             </label>
 
-            {#if pendingImportImages.length > 0 && !fieldImportLocked}
+            {#if pendingImportImages.length > 0}
               <div class="pending-import-strip" role="region" aria-label="Kiválasztott okmányképek">
                 <p class="pending-import-label">
                   {pendingImportImages.length} kép — sorrend: balról jobbra (ahogy az okmány követi egymást). Csak ezután
@@ -990,33 +1107,30 @@
                               class="parcel-photo-thumb"
                             />
                             <div class="parcel-photo-actions">
-                              <label class="btn btn-soft parcel-photo-replace" class:btn-upload-disabled={fieldImportLocked}>
+                              <label class="btn btn-soft parcel-photo-replace">
                                 Cseréje
                                 <input
                                   type="file"
                                   accept="image/*"
                                   class="file-hidden"
-                                  disabled={fieldImportLocked}
                                   onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
                                 />
                               </label>
                               <button
                                 type="button"
                                 class="btn-text"
-                                disabled={fieldImportLocked}
                                 onclick={() => setParcelPhoto(bi, slot as 0 | 1, null)}>Eltávolítás</button
                               >
                             </div>
                           </div>
                         {:else}
-                          <label class="btn btn-soft parcel-photo-btn" class:btn-upload-disabled={fieldImportLocked}>
+                          <label class="btn btn-soft parcel-photo-btn">
                             <span class="parcel-photo-icon" aria-hidden="true">📷</span>
                             Kép feltöltése
                             <input
                               type="file"
                               accept="image/*"
                               class="file-hidden"
-                              disabled={fieldImportLocked}
                               onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
                             />
                           </label>
@@ -1100,8 +1214,6 @@
           <button
             type="button"
             class="btn btn-outline-dashed"
-            disabled={fieldImportLocked}
-            title={fieldImportLocked ? 'Új parcella: előbb ürítsd a térképet.' : undefined}
             onclick={addParcel}
           >
             + Új parcella (külön föld)
@@ -1198,6 +1310,138 @@
 
   <div class="map-stage">
     <div class="map-canvas" bind:this={container} role="application" aria-label="Térkép"></div>
+    {#if gridOverlayOn}
+      <div class="map-grid-overlay" aria-hidden="true"></div>
+    {/if}
+
+    <header class="map-glass-top" aria-label="Térkép eszköztár">
+      <a class="map-glass-brand" href="/">
+        <span class="map-glass-logo" aria-hidden="true">🌾</span> FieldVision
+      </a>
+      <div class="map-glass-search">
+        <span class="map-glass-search-ico" aria-hidden="true">⌕</span>
+        <input type="search" placeholder="Keresés: területek, növények, gazdaságok…" />
+      </div>
+      <div class="map-glass-filters">
+        <select class="map-glass-select" aria-label="Növény szűrő">
+          <option>Összes növény</option>
+          <option>Búza</option>
+          <option>Kukorica</option>
+          <option>Árpa</option>
+        </select>
+        <select class="map-glass-select" aria-label="Státusz">
+          <option>Aktív</option>
+          <option>Összes státusz</option>
+        </select>
+        <select class="map-glass-select" aria-label="Méret">
+          <option>Méret: mind</option>
+          <option>&gt; 40 ha</option>
+        </select>
+      </div>
+      <button type="button" class="map-glass-add" onclick={openAddFieldPanel}>+ Terület</button>
+      <div class="map-glass-user">
+        <button type="button" class="map-glass-bell" aria-label="Értesítések">🔔</button>
+        <span class="map-glass-av" aria-hidden="true">KA</span>
+      </div>
+    </header>
+
+    <div class="map-legend" aria-label="Növény jelmagyarázat">
+      <p class="map-legend-title">Növények</p>
+      {#each Object.entries(CROP_STYLE) as [k, v] (k)}
+        <div class="map-leg-row">
+          <i style="background:{v.stroke}"></i>
+          <span>{v.label}</span>
+        </div>
+      {/each}
+    </div>
+
+    {#if fieldListOpen}
+      <aside class="map-field-drawer" aria-label="Terület lista">
+        <div class="map-fd-head">
+          <h2 class="map-fd-title">Területek ({DEMO_FIELDS.length})</h2>
+          <button type="button" class="map-fd-x" onclick={() => (fieldListOpen = false)} aria-label="Panel bezárása"
+            >×</button
+          >
+        </div>
+        <div class="map-fd-list">
+          {#each DEMO_FIELDS as f (f.id)}
+            <a class="map-fd-card" href="/fields/{f.id}" data-sveltekit-preload-data="hover">
+              <span
+                class="map-fd-thumb"
+                style="background:{CROP_STYLE[f.cropKey].stroke}33;border-color:{CROP_STYLE[f.cropKey].stroke}"
+              ></span>
+              <div>
+                <p class="map-fd-id">{f.id}</p>
+                <p class="map-fd-crop">{f.cropType}</p>
+                <p class="map-fd-ha">{f.sizeHa} ha</p>
+              </div>
+            </a>
+          {/each}
+        </div>
+      </aside>
+    {:else}
+      <button type="button" class="map-fd-open" onclick={() => (fieldListOpen = true)} aria-label="Terület lista"
+        >☰</button
+      >
+    {/if}
+
+    <div class="map-dock" aria-label="Térkép vezérlők">
+      <div class="map-dock-grp">
+        <button type="button" class="map-dock-btn" onclick={() => zoomStep(1)} aria-label="Nagyítás">+</button>
+        <button type="button" class="map-dock-btn" onclick={() => zoomStep(-1)} aria-label="Kicsinyítés">−</button>
+      </div>
+      <span class="map-dock-compass" aria-hidden="true">🧭</span>
+      <div class="map-dock-grp map-dock-grp--wide">
+        <span class="map-dock-label">Térkép:</span>
+        <button
+          type="button"
+          class="map-dock-pill"
+          class:map-dock-pill--on={mapChromeSatellite}
+          onclick={() => setBaseLayer(true)}
+        >
+          Műhold
+        </button>
+        <button
+          type="button"
+          class="map-dock-pill"
+          class:map-dock-pill--on={!mapChromeSatellite}
+          onclick={() => setBaseLayer(false)}
+        >
+          UT
+        </button>
+        <label class="map-dock-toggle">
+          <input type="checkbox" bind:checked={gridOverlayOn} />
+          Rács
+        </label>
+      </div>
+      <div class="map-dock-grp">
+        <button type="button" class="map-dock-icon" title="Poligon (rajz / tábla)" disabled>⬡</button>
+        <button type="button" class="map-dock-icon" title="Vonal" disabled>╱</button>
+      </div>
+      <div class="map-dock-coords">
+        <span aria-hidden="true">📐</span>
+        <span class="map-dock-ll mono">{cursorLabel}</span>
+      </div>
+    </div>
+
+    {#if hoverParcel}
+      <div
+        class="map-hover-card"
+        style="left:{hoverParcelPos.x}px;top:{hoverParcelPos.y}px"
+        role="tooltip"
+      >
+        <p class="map-hc-title">{hoverParcel.id} · {hoverParcel.cropType}</p>
+        <p class="map-hc-sub">{hoverParcel.sizeHa} ha · {hoverParcel.status}</p>
+        <p class="map-hc-meta">Aratás: {hoverParcel.harvestWindow}</p>
+        <p class="map-hc-farm">{hoverParcel.farmName}</p>
+        <div class="map-hc-actions">
+          <a class="map-hc-a map-hc-a--pri" href="/fields/{hoverParcel.id}">Részletek</a>
+          <button type="button" class="map-hc-a">Művelet</button>
+          <button type="button" class="map-hc-a">Időjárás</button>
+        </div>
+      </div>
+    {/if}
+
     {#if showMapAddFab}
       <div class="map-add-fab-host" bind:this={addMethodFabEl}>
         <button
@@ -1226,20 +1470,17 @@
                 role="menuitem"
                 onclick={() => selectAddMethod('coords')}
               >
-                <span class="map-add-menu-text">insert</span>
+                <span class="map-add-menu-text">Koordináták / tábla</span>
               </button>
             </li>
             <li role="none">
               <button
                 type="button"
                 class="map-add-menu-item"
-                class:map-add-menu-item-disabled={fieldImportLocked}
                 role="menuitem"
-                disabled={fieldImportLocked}
-                aria-disabled={fieldImportLocked}
                 onclick={() => selectAddMethod('file')}
               >
-                <span class="map-add-menu-text">import</span>
+                <span class="map-add-menu-text">Import fájlból / kép</span>
               </button>
             </li>
             <li role="none">
@@ -1249,7 +1490,7 @@
                 role="menuitem"
                 onclick={() => selectAddMethod('draw')}
               >
-                <span class="map-add-menu-text">draw</span>
+                <span class="map-add-menu-text">Rajzolás a térképen</span>
               </button>
             </li>
           </ul>
@@ -1325,17 +1566,11 @@
 
   .agri-title {
     margin: 0 0 0.35rem;
-    font-size: 1.25rem;
+    font-size: 1.28rem;
     font-weight: 650;
     letter-spacing: -0.02em;
-    color: #2a3d32;
-    font-family: var(--sans, system-ui, sans-serif);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .agri-title {
-      color: #e8ebe6;
-    }
+    color: var(--text-h);
+    font-family: var(--heading, serif);
   }
 
   .agri-sub {
@@ -1343,13 +1578,7 @@
     margin: 0;
     font-size: 0.88rem;
     line-height: 1.45;
-    color: #5a6b5f;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .agri-sub {
-      color: #a8b5aa;
-    }
+    color: var(--text);
   }
 
   .agri-form {
@@ -1666,30 +1895,6 @@
     padding-bottom: 0.15rem;
   }
 
-  .btn-soft {
-    padding: 0.45rem 0.85rem;
-    font-size: 0.85rem;
-    font-weight: 600;
-    border-radius: 999px;
-    border: 1px solid rgba(120, 150, 125, 0.45);
-    background: rgba(230, 240, 228, 0.6);
-    color: #2d4a38;
-    cursor: pointer;
-    font-family: inherit;
-  }
-
-  .btn-soft:hover {
-    background: rgba(220, 235, 218, 0.95);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .btn-soft {
-      background: rgba(45, 55, 48, 0.8);
-      border-color: rgba(100, 120, 105, 0.5);
-      color: #c8dcc8;
-    }
-  }
-
   .btn-outline-dashed {
     width: 100%;
     margin-bottom: 0.75rem;
@@ -1750,62 +1955,8 @@
     filter: brightness(1.03);
   }
 
-  .btn-upload-disabled,
-  .btn-upload:has(input:disabled) {
-    opacity: 0.55;
-    pointer-events: none;
-    cursor: not-allowed;
-  }
-
-  .file-panel-locked-hint {
-    margin: 0 0 0.65rem;
-    padding: 0.55rem 0.65rem;
-    border-radius: 10px;
-    font-size: 0.82rem;
-    line-height: 1.45;
-    color: #5a4038;
-    background: rgba(200, 160, 120, 0.2);
-    border: 1px solid rgba(160, 120, 90, 0.35);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .file-panel-locked-hint {
-      color: #d4c4b8;
-      background: rgba(80, 60, 45, 0.35);
-      border-color: rgba(140, 110, 85, 0.4);
-    }
-  }
-
   .btn-upload-icon {
     font-size: 1.2rem;
-  }
-
-  .btn-primary-agri {
-    padding: 0.6rem 1.15rem;
-    border-radius: 999px;
-    border: none;
-    background: linear-gradient(135deg, #5a8f6a 0%, #7aaf88 50%, #8fbc90 100%);
-    color: #fff;
-    font-weight: 650;
-    font-size: 0.95rem;
-    cursor: pointer;
-    font-family: inherit;
-    box-shadow: 0 4px 18px rgba(70, 110, 80, 0.35);
-  }
-
-  .btn-primary-agri:hover {
-    filter: brightness(1.05);
-  }
-
-  .btn-ghost-agri {
-    padding: 0.55rem 1rem;
-    border-radius: 999px;
-    border: 1px solid rgba(120, 130, 120, 0.45);
-    background: rgba(255, 255, 255, 0.5);
-    color: #4a5548;
-    font-weight: 600;
-    cursor: pointer;
-    font-family: inherit;
   }
 
   /* base map-form pieces */
@@ -2238,7 +2389,7 @@
     position: absolute;
     top: 0.65rem;
     right: 0.65rem;
-    z-index: 1100;
+    z-index: 1300;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -2255,7 +2406,11 @@
     height: 3rem;
     border: none;
     border-radius: 50%;
-    background: linear-gradient(135deg, #5a8f6a 0%, #7aaf88 100%);
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent, #3d6b47) 88%, #1a3020),
+      color-mix(in srgb, var(--accent, #3d6b47) 72%, #c9a227)
+    );
     color: #fff;
     font-size: 1.65rem;
     font-weight: 300;
@@ -2330,16 +2485,527 @@
     outline: none;
   }
 
-  .map-add-menu-item-disabled,
-  .map-add-menu-item:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-    pointer-events: none;
-  }
-
   .map-add-menu-text {
     font-size: 0.92rem;
     font-weight: 650;
     color: var(--text-h, #0d0b12);
+  }
+
+  :global(.leaflet-tooltip.fv-lp-tt) {
+    background: rgba(15, 23, 42, 0.82);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    font-weight: 600;
+    font-size: 0.72rem;
+  }
+
+  :global(.leaflet-tooltip.fv-lp-tt::before) {
+    display: none;
+  }
+
+  :global(.fv-lp-title) {
+    font-weight: 800;
+    font-size: 0.8rem;
+  }
+
+  :global(.fv-lp-sub) {
+    opacity: 0.88;
+    font-weight: 500;
+    margin-top: 0.1rem;
+  }
+
+  .map-grid-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 350;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+    background-size: 48px 48px;
+  }
+
+  .map-glass-top {
+    position: absolute;
+    top: 0.65rem;
+    left: 0.65rem;
+    right: 0.65rem;
+    z-index: 1200;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.65rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+    pointer-events: auto;
+  }
+
+  .map-glass-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-weight: 800;
+    font-size: 1rem;
+    color: #fff;
+    text-decoration: none;
+    letter-spacing: -0.02em;
+  }
+
+  .map-glass-brand:hover {
+    color: #86efac;
+  }
+
+  .map-glass-logo {
+    font-size: 1.15rem;
+  }
+
+  .map-glass-search {
+    flex: 1 1 12rem;
+    min-width: 8rem;
+    max-width: 22rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.65rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+  }
+
+  .map-glass-search-ico {
+    opacity: 0.7;
+    color: #e2e8f0;
+  }
+
+  .map-glass-search input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    font: inherit;
+    font-size: 0.82rem;
+    color: #f8fafc;
+  }
+
+  .map-glass-search input::placeholder {
+    color: rgba(248, 250, 252, 0.55);
+  }
+
+  .map-glass-search input:focus {
+    outline: none;
+  }
+
+  .map-glass-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .map-glass-select {
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.3rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.1);
+    color: #f8fafc;
+    cursor: pointer;
+  }
+
+  .map-glass-add {
+    font: inherit;
+    font-weight: 700;
+    font-size: 0.8rem;
+    padding: 0.45rem 0.9rem;
+    border: none;
+    border-radius: 999px;
+    background: #f8fafc;
+    color: #0f172a;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .map-glass-add:hover {
+    filter: brightness(1.06);
+  }
+
+  .map-glass-user {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .map-glass-bell {
+    width: 2.25rem;
+    height: 2.25rem;
+    border: none;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+  }
+
+  .map-glass-av {
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #34d399, #3b82f6);
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+  }
+
+  .map-legend {
+    position: absolute;
+    left: 0.65rem;
+    bottom: 5rem;
+    z-index: 1100;
+    padding: 0.65rem 0.75rem;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(12px);
+    color: #e2e8f0;
+    font-size: 0.72rem;
+    max-width: 11rem;
+    pointer-events: auto;
+  }
+
+  .map-legend-title {
+    margin: 0 0 0.4rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 0.62rem;
+    opacity: 0.85;
+  }
+
+  .map-leg-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .map-leg-row i {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .map-field-drawer {
+    position: absolute;
+    top: 4.5rem;
+    right: 0.65rem;
+    bottom: 5.5rem;
+    width: min(17rem, calc(100vw - 1.5rem));
+    z-index: 1150;
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.52);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(14px);
+    overflow: hidden;
+    pointer-events: auto;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  }
+
+  .map-fd-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.65rem 0.75rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    color: #f8fafc;
+  }
+
+  .map-fd-title {
+    margin: 0;
+    font-size: 0.88rem;
+    font-weight: 800;
+  }
+
+  .map-fd-x {
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .map-fd-list {
+    flex: 1;
+    overflow: auto;
+    padding: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .map-fd-card {
+    display: flex;
+    gap: 0.55rem;
+    align-items: center;
+    padding: 0.55rem 0.6rem;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    text-decoration: none;
+    color: #f8fafc;
+    transition: background 0.15s ease;
+  }
+
+  .map-fd-card:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .map-fd-thumb {
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 8px;
+    border: 2px solid #fff;
+    flex-shrink: 0;
+  }
+
+  .map-fd-id {
+    margin: 0;
+    font-weight: 800;
+    font-size: 0.85rem;
+  }
+
+  .map-fd-crop {
+    margin: 0.08rem 0 0;
+    font-size: 0.75rem;
+    opacity: 0.9;
+  }
+
+  .map-fd-ha {
+    margin: 0.08rem 0 0;
+    font-size: 0.68rem;
+    opacity: 0.7;
+  }
+
+  .map-fd-open {
+    position: absolute;
+    top: 4.6rem;
+    right: 0.65rem;
+    z-index: 1150;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: none;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.55);
+    color: #fff;
+    font-size: 1.1rem;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+  }
+
+  .map-dock {
+    position: absolute;
+    left: 50%;
+    bottom: 0.85rem;
+    transform: translateX(-50%);
+    z-index: 1100;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem 0.55rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(14px);
+    color: #e2e8f0;
+    font-size: 0.75rem;
+    pointer-events: auto;
+    max-width: calc(100vw - 1.5rem);
+  }
+
+  .map-dock-grp {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .map-dock-grp--wide {
+    flex-wrap: wrap;
+  }
+
+  .map-dock-btn {
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .map-dock-compass {
+    padding: 0 0.25rem;
+    opacity: 0.85;
+  }
+
+  .map-dock-label {
+    margin-right: 0.15rem;
+    opacity: 0.75;
+    font-size: 0.68rem;
+  }
+
+  .map-dock-pill {
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 0.25rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: transparent;
+    color: #e2e8f0;
+    cursor: pointer;
+  }
+
+  .map-dock-pill--on {
+    background: rgba(52, 211, 153, 0.35);
+    border-color: #6ee7b7;
+    color: #ecfdf5;
+  }
+
+  .map-dock-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: 0.35rem;
+    font-size: 0.68rem;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .map-dock-icon {
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(248, 250, 252, 0.45);
+    cursor: not-allowed;
+  }
+
+  .map-dock-coords {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.45rem;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    font-size: 0.65rem;
+    color: #cbd5e1;
+  }
+
+  .map-dock-ll {
+    font-family: ui-monospace, 'Cascadia Code', Menlo, monospace;
+    font-size: 0.68rem;
+  }
+
+  .map-hover-card {
+    position: fixed;
+    z-index: 2000;
+    min-width: 14rem;
+    max-width: min(18rem, calc(100vw - 2rem));
+    padding: 0.75rem 0.85rem;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(12px);
+    color: #f8fafc;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
+  }
+
+  .map-hc-title {
+    margin: 0;
+    font-weight: 800;
+    font-size: 0.9rem;
+  }
+
+  .map-hc-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.78rem;
+    opacity: 0.9;
+  }
+
+  .map-hc-meta,
+  .map-hc-farm {
+    margin: 0.2rem 0 0;
+    font-size: 0.72rem;
+    opacity: 0.8;
+  }
+
+  .map-hc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.65rem;
+  }
+
+  .map-hc-a {
+    font: inherit;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.35rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: transparent;
+    color: #f8fafc;
+    cursor: pointer;
+    text-decoration: none;
+    text-align: center;
+  }
+
+  .map-hc-a--pri {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: #f8fafc;
+  }
+
+  @media (max-width: 767px) {
+    .map-glass-filters {
+      display: none;
+    }
+
+    .map-field-drawer {
+      top: auto;
+      bottom: 4.5rem;
+      height: 40vh;
+      max-height: 320px;
+    }
+
+    .map-legend {
+      display: none;
+    }
   }
 </style>

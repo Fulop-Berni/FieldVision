@@ -58,12 +58,13 @@
 
 <div class="saved-shell">
   <header class="saved-header">
+    <p class="saved-eyebrow">Archívum</p>
     <h1 class="saved-title">Elmentett földek</h1>
     <p class="saved-sub">
-      A térképen <strong>Mentés</strong> gombbal tárolt parcellák. Megnyitás: ugyanazok a <strong>Stereo 70</strong> gyűrűk
+      A térképen <strong>Mentés</strong> gombbal tárolt parcellák. Megnyitáskor ugyanazok a <strong>Stereo 70</strong> gyűrűk
       töltődnek vissza.
       {#if !hasSaveBackend()}
-        <span class="saved-local">Jelenleg böngészőben (localStorage) — a szerver nélkül is megmaradnak.</span>
+        <span class="saved-local">Jelenleg böngészőben (localStorage) — szerver nélkül is megmaradnak.</span>
       {/if}
     </p>
     <button type="button" class="btn btn-soft" onclick={() => refresh()} disabled={loading}>
@@ -71,7 +72,7 @@
     </button>
     {#if items.length > 0 && !loading}
       <p class="saved-count" aria-live="polite">
-        Összesen <strong>{items.length}</strong> mentett föld (név szerinti kártyák lent).
+        Összesen <strong>{items.length}</strong> mentett parcella (név szerinti kártyák lent).
       </p>
     {/if}
   </header>
@@ -83,8 +84,10 @@
   {#if loading && items.length === 0}
     <p class="saved-hint">Betöltés…</p>
   {:else if items.length === 0}
-    <p class="saved-empty">Még nincs mentett föld. A <a href="/map">Parcella</a> lapon add meg a határt, majd kattints a
-      <strong>Mentés</strong> gombra.</p>
+    <p class="saved-empty">
+      Még nincs mentett föld. A <a href="/map">térképes Parcella</a> lapon add meg a határt, majd kattints a
+      <strong>Mentés</strong> gombra.
+    </p>
   {:else}
     <ul class="saved-list">
       {#each items as it (it.id)}
@@ -114,83 +117,90 @@
 
 <style>
   .saved-shell {
-    max-width: 42rem;
+    max-width: 44rem;
     margin: 0 auto;
-    padding: 1.25rem 1rem 2rem;
+    padding: 1.75rem 1.15rem 3rem;
   }
 
   .saved-header {
-    margin-bottom: 1.25rem;
+    margin-bottom: 1.35rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, var(--accent) 15%);
+  }
+
+  .saved-eyebrow {
+    margin: 0 0 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--soil);
+    font-family: var(--sans);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .saved-eyebrow {
+      color: color-mix(in srgb, var(--wheat) 55%, var(--text));
+    }
   }
 
   .saved-title {
-    margin: 0 0 0.5rem;
-    font-size: 1.35rem;
+    margin: 0 0 0.55rem;
+    font-family: var(--heading);
+    font-size: clamp(1.45rem, 4vw, 1.85rem);
     font-weight: 650;
-    color: #2a3d32;
-    font-family: var(--sans, system-ui, sans-serif);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .saved-title {
-      color: #e8ebe6;
-    }
+    letter-spacing: -0.02em;
+    color: var(--text-h);
   }
 
   .saved-sub {
-    margin: 0 0 0.75rem;
-    font-size: 0.9rem;
-    line-height: 1.5;
-    color: #5a6b5f;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .saved-sub {
-      color: #a8b5aa;
-    }
+    margin: 0 0 1rem;
+    font-size: 0.94rem;
+    line-height: 1.55;
+    color: var(--text);
   }
 
   .saved-local {
     display: block;
-    margin-top: 0.35rem;
-    font-size: 0.85rem;
-    color: #6b7d70;
+    margin-top: 0.45rem;
+    font-size: 0.86rem;
+    color: color-mix(in srgb, var(--text) 82%, var(--accent));
   }
 
   .saved-count {
-    margin: 0.75rem 0 0;
+    margin: 1rem 0 0;
     font-size: 0.88rem;
-    color: #4a5c52;
+    color: var(--text);
     line-height: 1.45;
   }
 
-  @media (prefers-color-scheme: dark) {
-    .saved-count {
-      color: #b0bfb4;
-    }
-  }
-
   .saved-err {
+    margin: 0 0 1rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, #c62828 35%, var(--border));
+    background: color-mix(in srgb, #ffebee 35%, var(--nav-bg));
     color: #b42318;
     font-size: 0.9rem;
   }
 
   @media (prefers-color-scheme: dark) {
     .saved-err {
-      color: #f97066;
+      border-color: color-mix(in srgb, #f97066 45%, var(--border));
+      background: color-mix(in srgb, #f97066 12%, var(--code-bg));
+      color: #fca5a5;
     }
   }
 
   .saved-hint,
   .saved-empty {
-    font-size: 0.95rem;
-    color: #5c5668;
-    line-height: 1.5;
+    font-size: 0.96rem;
+    color: var(--text);
+    line-height: 1.55;
   }
 
   .saved-empty a {
-    color: #2d6a4f;
-    font-weight: 600;
+    font-weight: 650;
   }
 
   .saved-list {
@@ -199,7 +209,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 0.85rem;
   }
 
   .saved-card {
@@ -207,49 +217,47 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 1rem 1.1rem;
-    border-radius: 16px;
-    background: rgba(255, 252, 248, 0.92);
-    border: 1px solid rgba(180, 160, 140, 0.35);
-    box-shadow: 0 2px 12px rgba(60, 50, 40, 0.06);
+    gap: 0.85rem;
+    padding: 1.15rem 1.2rem;
+    border-radius: 18px;
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--nav-bg) 92%, var(--accent-soft)),
+      color-mix(in srgb, var(--nav-bg) 97%, var(--wheat))
+    );
+    border: 1px solid color-mix(in srgb, var(--border) 75%, var(--accent) 18%);
+    box-shadow:
+      0 4px 18px color-mix(in srgb, var(--soil) 12%, transparent),
+      inset 0 1px 0 color-mix(in srgb, #fff 65%, transparent);
   }
 
   @media (prefers-color-scheme: dark) {
     .saved-card {
-      background: rgba(32, 36, 34, 0.92);
-      border-color: rgba(120, 130, 120, 0.35);
+      background: linear-gradient(145deg, var(--code-bg), color-mix(in srgb, var(--code-bg) 88%, var(--accent)));
+      border-color: color-mix(in srgb, var(--border) 85%, var(--accent));
+      box-shadow: 0 4px 22px rgba(0, 0, 0, 0.35);
     }
   }
 
   .saved-name {
-    margin: 0 0 0.25rem;
-    font-size: 1.05rem;
+    margin: 0 0 0.28rem;
+    font-family: var(--heading);
+    font-size: 1.08rem;
     font-weight: 650;
-    color: #3d5c48;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .saved-name {
-      color: #b8cbb8;
-    }
+    letter-spacing: -0.015em;
+    color: var(--text-h);
   }
 
   .saved-meta {
     margin: 0;
     font-size: 0.82rem;
-    color: #6b7d70;
+    color: color-mix(in srgb, var(--text) 92%, var(--accent));
   }
 
   .saved-card-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-  }
-
-  .btn-ghost.small {
-    font-size: 0.82rem;
-    padding: 0.4rem 0.75rem;
+    gap: 0.55rem;
   }
 </style>

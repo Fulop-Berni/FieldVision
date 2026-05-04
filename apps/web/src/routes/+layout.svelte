@@ -1,20 +1,20 @@
 <script lang="ts">
   import '../app.css'
-  import NavBar from '$lib/NavBar.svelte'
-  import { page } from '$app/state'
+  import AppShell from '$lib/AppShell.svelte'
 
   let { children } = $props()
-
-  const isHome = $derived(page.url.pathname === '/')
 </script>
 
 <svelte:head>
-  <title>FieldVision</title>
+  <title>FieldVision — Mezőgazdasági parcellák</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,400..700;1,14..32,400..700&display=swap"
+    rel="stylesheet"
+  />
 </svelte:head>
 
-<div class="app-shell app-root">
-  <NavBar />
-  <main class="main" class:main-home={isHome}>
-    {@render children()}
-  </main>
+<div class="app-root">
+  <AppShell>{@render children()}</AppShell>
 </div>

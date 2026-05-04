@@ -4,14 +4,14 @@
     <div class="hero-scrim" aria-hidden="true"></div>
 
     <div class="hero-content">
-      <p class="eyebrow">FieldVision</p>
-      <h1>Mezőgazdasági földek áttekintése</h1>
+      <p class="eyebrow">Mezőgazdasági parcellák · Stereo 70</p>
+      <h1>Földek áttekintése egy helyen</h1>
       <p class="lead">
-        Parcella hozzáadása: beírva, fájlból / képről (OCR), vagy térképen berajzolva — utána
-        a határ a térképen (Stereo 70, Carte Funciară).
+        Parcella rögzítése: kézzel beírva, dokumentumból / képről (OCR), vagy rajzolva a térképen —
+        a határ megjelenik a térképen Carte Funciară és Stereo 70 koordináták alapján.
       </p>
       <p class="cta-line">
-        <a class="cta" href="/map">Parcella hozzáadása</a>
+        <a class="cta" href="/map">Új parcella megadása</a>
       </p>
     </div>
   </div>

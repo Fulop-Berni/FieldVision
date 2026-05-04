@@ -10,6 +10,8 @@ export type SavedFieldSummary = {
 }
 
 const LS_KEY = 'fieldvision_saved_fields_v1'
+const LS_ACTIVE_MAP_FIELD_KEY = 'fieldvision_map_active_field_id_v1'
+const SS_MAP_CLEARED_KEY = 'fieldvision_map_user_cleared_v1'
 
 function baseUrl(): string | null {
   const b = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')?.trim()
@@ -176,8 +178,51 @@ export async function deleteSavedField(id: string): Promise<void> {
   }
   const next = localList().filter((x) => x.id !== id)
   localStorage.setItem(LS_KEY, JSON.stringify(next))
+  if (getActiveMapFieldId() === id) setActiveMapFieldId(null)
 }
 
 export function hasSaveBackend(): boolean {
   return Boolean(baseUrl())
+}
+
+export function getActiveMapFieldId(): string | null {
+  try {
+    const v = localStorage.getItem(LS_ACTIVE_MAP_FIELD_KEY)?.trim()
+    return v || null
+  } catch {
+    return null
+  }
+}
+
+export function setActiveMapFieldId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(LS_ACTIVE_MAP_FIELD_KEY, id)
+    else localStorage.removeItem(LS_ACTIVE_MAP_FIELD_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+export function markMapSessionCleared(): void {
+  try {
+    sessionStorage.setItem(SS_MAP_CLEARED_KEY, '1')
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearMapSessionClearedMark(): void {
+  try {
+    sessionStorage.removeItem(SS_MAP_CLEARED_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+export function wasMapSessionCleared(): boolean {
+  try {
+    return sessionStorage.getItem(SS_MAP_CLEARED_KEY) === '1'
+  } catch {
+    return false
+  }
 }

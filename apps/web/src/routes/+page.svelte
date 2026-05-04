@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Home from '$lib/Home.svelte'
+  import DashboardPage from '$lib/DashboardPage.svelte'
 </script>
 
-<Home />
+<DashboardPage />

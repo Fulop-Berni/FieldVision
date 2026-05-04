@@ -1,22 +1,31 @@
 :root {
-  --text: #5c5668;
-  --text-h: #0d0b12;
-  --bg: #faf9f7;
-  --border: #e5e4e7;
-  --code-bg: #f0efe8;
-  --accent: #2d6a4f;
-  --accent-hover: #1b4332;
-  --nav-bg: #fff;
-  --shadow: rgba(0, 0, 0, 0.08) 0 4px 24px;
+  --font-body: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --text: #4a4540;
+  --text-h: #2c2824;
+  --bg: #f7f4ee;
+  --bg-warm: #efe8dc;
+  --border: #dcd4c8;
+  --code-bg: #ebe6dc;
+  --accent: #3d6b47;
+  --accent-hover: #2d5236;
+  --accent-soft: #e8f0e4;
+  --wheat: #c9a227;
+  --soil: #6b5344;
+  --nav-bg: #fdfbf7;
+  --shadow: rgba(72, 56, 40, 0.09) 0 4px 24px;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+
+  --sans: var(--font-body);
+  --heading: var(--font-display);
 
   font: 17px/150% var(--sans);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.015em;
   color-scheme: light dark;
   color: var(--text);
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: var(--grain);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -25,15 +34,20 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #b8b3c0;
-    --text-h: #f4f3f6;
-    --bg: #121318;
-    --border: #2e303a;
-    --code-bg: #1c1d24;
-    --accent: #52b788;
-    --accent-hover: #95d5b2;
-    --nav-bg: #18191f;
-    --shadow: rgba(0, 0, 0, 0.35) 0 4px 24px;
+    --text: #c9c3ba;
+    --text-h: #f2ebe3;
+    --bg: #141816;
+    --bg-warm: #1a1c18;
+    --border: #353832;
+    --code-bg: #1e221f;
+    --accent: #6dae7a;
+    --accent-hover: #8bc995;
+    --accent-soft: #243028;
+    --wheat: #d4b84a;
+    --soil: #a89888;
+    --nav-bg: #1a1d1a;
+    --shadow: rgba(0, 0, 0, 0.4) 0 4px 28px;
+    --grain: none;
   }
 }
 
@@ -49,9 +63,9 @@ body {
 
 h1 {
   font-family: var(--heading);
-  font-weight: 600;
-  font-size: clamp(1.75rem, 4vw, 2.25rem);
-  letter-spacing: -0.03em;
+  font-weight: 650;
+  font-size: clamp(1.75rem, 4vw, 2.35rem);
+  letter-spacing: -0.02em;
   color: var(--text-h);
   margin: 0 0 1rem;
 }
@@ -76,6 +90,13 @@ a:hover {
   max-width: none;
   margin: 0;
   text-align: left;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-root > .map-shell {
+  flex: 1;
+  min-height: 0;
 }
 
 .app-shell {
@@ -89,9 +110,9 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.75rem 1.25rem;
-  background: var(--nav-bg);
-  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 1.35rem;
+  background: linear-gradient(180deg, var(--nav-bg) 0%, color-mix(in srgb, var(--nav-bg) 92%, var(--accent-soft)) 100%);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 85%, var(--accent) 15%);
   position: sticky;
   top: 0;
   z-index: 1000;
@@ -99,8 +120,9 @@ a:hover {
 }
 
 .brand {
+  font-family: var(--heading);
   font-weight: 700;
-  font-size: 1.15rem;
+  font-size: 1.22rem;
   color: var(--text-h);
   text-decoration: none;
   letter-spacing: -0.02em;
@@ -112,16 +134,20 @@ a:hover {
 
 .nav-links {
   display: flex;
-  gap: 0.25rem;
+  gap: 0.2rem;
 }
 
 .nav-tab {
-  padding: 0.5rem 0.85rem;
-  border-radius: 8px;
+  padding: 0.5rem 0.95rem;
+  border-radius: 999px;
   color: var(--text);
   text-decoration: none;
-  font-weight: 500;
-  transition: background 0.15s ease, color 0.15s ease;
+  font-weight: 600;
+  font-size: 0.92rem;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .nav-tab:hover {
@@ -130,8 +156,19 @@ a:hover {
 }
 
 .nav-tab.active {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 22%, transparent),
+    color-mix(in srgb, var(--wheat) 14%, transparent)
+  );
   color: var(--text-h);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .nav-tab.active {
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent);
+  }
 }
 
 .main {
@@ -168,33 +205,50 @@ a:hover {
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 36rem;
+  max-width: 38rem;
   margin: 0 auto;
-  padding: 2rem 1.5rem 2.75rem;
+  padding: 2.25rem 1.75rem 3rem;
   text-align: center;
   background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--nav-bg) 82%, transparent) 0%,
+    165deg,
+    color-mix(in srgb, var(--nav-bg) 88%, var(--accent-soft)) 0%,
     color-mix(in srgb, var(--nav-bg) 94%, transparent) 100%
   );
-  backdrop-filter: blur(8px);
-  border-radius: 16px 16px 0 0;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  backdrop-filter: blur(10px);
+  border-radius: 22px 22px 0 0;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, var(--accent) 12%);
   border-bottom: none;
-  box-shadow: var(--shadow);
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 color-mix(in srgb, #fff 55%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .hero-content {
+    box-shadow: var(--shadow);
+    border-color: color-mix(in srgb, var(--border) 70%, var(--accent) 20%);
+  }
 }
 
 .hero-content h1 {
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.85rem;
+  font-family: var(--heading);
 }
 
 .eyebrow {
-  margin: 0 0 0.35rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--soil);
+  font-family: var(--sans);
+}
+
+@media (prefers-color-scheme: dark) {
+  .eyebrow {
+    color: color-mix(in srgb, var(--wheat) 65%, var(--text));
+  }
 }
 
 .cta-line {
@@ -203,27 +257,34 @@ a:hover {
 
 .cta {
   display: inline-block;
-  margin-top: 0.25rem;
-  padding: 0.65rem 1.1rem;
-  border-radius: 10px;
-  font-weight: 600;
+  margin-top: 0.35rem;
+  padding: 0.72rem 1.35rem;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.98rem;
   text-decoration: none;
-  color: var(--text-h);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  transition: background 0.15s ease, transform 0.15s ease;
+  color: #fff;
+  background: linear-gradient(135deg, #4a7c54 0%, #5f9a6c 45%, #7aab6f 100%);
+  border: 1px solid color-mix(in srgb, var(--accent-hover) 55%, transparent);
+  box-shadow:
+    0 4px 20px color-mix(in srgb, var(--accent) 35%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fff 25%, transparent);
+  transition:
+    filter 0.18s ease,
+    transform 0.18s ease;
 }
 
 .cta:hover {
-  background: color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--text-h);
-  transform: translateY(-1px);
+  filter: brightness(1.06);
+  color: #fff;
+  transform: translateY(-2px);
 }
 
 .home .lead {
-  font-size: 1.05rem;
+  font-size: 1.06rem;
+  line-height: 1.55;
   color: var(--text);
-  margin-bottom: 1rem;
+  margin-bottom: 1.1rem;
 }
 
 .map-shell {
@@ -259,6 +320,111 @@ a:hover {
 
 .map-shell .map-stage .map-canvas {
   min-height: min(52vh, 520px);
+}
+
+/* Közös gombok — Minden oldal (pl. Mentések) egységes mezőgazdasági stílust kap */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  font-family: inherit;
+  line-height: 1.2;
+  text-decoration: none;
+  border: none;
+  cursor: pointer;
+  transition:
+    filter 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.btn-soft {
+  padding: 0.48rem 0.95rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--nav-bg));
+  color: var(--text-h);
+}
+
+.btn-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-soft) 75%, var(--nav-bg));
+  filter: brightness(1.02);
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn-soft {
+    background: color-mix(in srgb, var(--accent) 18%, var(--code-bg));
+    color: var(--text-h);
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  }
+}
+
+.btn-primary-agri {
+  padding: 0.62rem 1.2rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-hover) 40%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 92%, #000) 0%,
+    color-mix(in srgb, var(--accent) 85%, var(--wheat)) 100%
+  );
+  color: #fff;
+  font-weight: 650;
+  font-size: 0.94rem;
+  box-shadow:
+    0 4px 18px color-mix(in srgb, var(--accent) 38%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent);
+}
+
+.btn-primary-agri:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.btn-ghost-agri {
+  padding: 0.52rem 1rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, var(--accent));
+  background: color-mix(in srgb, var(--nav-bg) 65%, transparent);
+  color: var(--text-h);
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.btn-ghost-agri:hover:not(:disabled) {
+  background: var(--code-bg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.btn-ghost {
+  padding: 0.5rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--code-bg);
+  color: var(--text-h);
+}
+
+.btn.small,
+.btn-ghost.small {
+  font-size: 0.82rem;
+  padding: 0.42rem 0.78rem;
 }
 
 @media (max-width: 640px) {
