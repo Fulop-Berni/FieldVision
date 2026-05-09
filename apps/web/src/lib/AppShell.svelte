@@ -8,14 +8,13 @@
 
   const isMap = $derived(path === '/map' || path.startsWith('/map/'))
 
-  type NavId = 'dashboard' | 'map' | 'fields' | 'machinery' | 'operations' | 'saved'
+  type NavId = 'dashboard' | 'map' | 'fields' | 'machinery' | 'operations'
 
   const activeNav = $derived.by((): NavId => {
     if (path.startsWith('/map')) return 'map'
     if (path.startsWith('/fields')) return 'fields'
     if (path.startsWith('/machinery')) return 'machinery'
     if (path.startsWith('/operations')) return 'operations'
-    if (path.startsWith('/saved')) return 'saved'
     return 'dashboard'
   })
 
@@ -25,7 +24,6 @@
     { id: 'fields' as const, href: '/fields', label: 'Területek', icon: '▣' },
     { id: 'machinery' as const, href: '/machinery', label: 'Géppark', icon: '⚙' },
     { id: 'operations' as const, href: '/operations', label: 'Műveletek', icon: '☷' },
-    { id: 'saved' as const, href: '/saved', label: 'Mentések', icon: '★' },
   ]
 </script>
 

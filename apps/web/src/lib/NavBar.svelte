@@ -3,7 +3,6 @@
 
   const navPage = $derived.by(() => {
     const path = page.url.pathname
-    if (path === '/saved' || path.startsWith('/saved/')) return 'saved' as const
     if (path === '/map' || path.startsWith('/map/')) return 'map' as const
     return 'home' as const
   })
@@ -14,7 +13,6 @@
   <nav class="nav-links" aria-label="Fő navigáció">
     <a href="/" class="nav-tab" class:active={navPage === 'home'}>Kezdőlap</a>
     <a href="/map" class="nav-tab" class:active={navPage === 'map'}>Térkép</a>
-    <a href="/saved" class="nav-tab" class:active={navPage === 'saved'}>Mentések</a>
   </nav>
 </header>
 

@@ -49,3 +49,5 @@ Thumbs.db
 # Optional tooling
 .eslintcache
 *.pem
+
+CLAUDE.md
