@@ -1,131 +1,267 @@
 <script lang="ts">
-  import { FIELD_DETAIL_A01 } from './demoData'
+  import { onMount } from 'svelte'
+  import {
+    deleteField,
+    getField,
+    removeFieldHistory,
+    type FieldDetail,
+  } from './fieldsApi'
+  import { listOperations, type OperationSummary } from './operationsApi'
+  import NewHistoryDialog from './forms/NewHistoryDialog.svelte'
 
-  let { fieldId = 'A-01' }: { fieldId?: string } = $props()
+  let { fieldId }: { fieldId: string } = $props()
 
-  const d = FIELD_DETAIL_A01
+  let data = $state<FieldDetail | null>(null)
+  let ops = $state<OperationSummary[]>([])
+  let loading = $state(true)
+  let err = $state<string | null>(null)
+  let dialogOpen = $state(false)
+  let removingHistory = $state<string | null>(null)
+
+  async function refresh(): Promise<void> {
+    loading = true
+    err = null
+    try {
+      const [d, o] = await Promise.all([
+        getField(fieldId),
+        listOperations({ fieldId }).catch(() => [] as OperationSummary[]),
+      ])
+      data = d
+      ops = o
+    } catch (e) {
+      err = (e as Error).message
+      data = null
+    } finally {
+      loading = false
+    }
+  }
+
+  onMount(() => {
+    void refresh()
+  })
+
+  async function onDeleteField(): Promise<void> {
+    if (!data) return
+    if (!confirm(`Törlöd a területet: „${data.name}”?`)) return
+    try {
+      await deleteField(data.id)
+      window.location.href = '/fields'
+    } catch (e) {
+      err = (e as Error).message
+    }
+  }
+
+  async function onRemoveHistory(entryId: string): Promise<void> {
+    if (!data) return
+    if (!confirm('Törlöd ezt az előzményt?')) return
+    removingHistory = entryId
+    try {
+      await removeFieldHistory(data.id, entryId)
+      await refresh()
+    } catch (e) {
+      err = (e as Error).message
+    } finally {
+      removingHistory = null
+    }
+  }
+
+  function fmtDate(iso: string): string {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    return new Intl.DateTimeFormat('hu-HU', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(d)
+  }
 </script>
 
 <div class="fd">
-  <header class="fd-topbar">
-    <div class="fd-breadcrumb">
-      <a href="/">Irányítópult</a>
-      <span class="fd-bc-sep">›</span>
-      <a href="/fields">Területek</a>
-      <span class="fd-bc-sep">›</span>
-      <span class="fd-bc-here">{fieldId}</span>
-    </div>
-    <div class="fd-head-row">
-      <div class="fd-titles">
-        <h1 class="fd-h1">Terület {d.name}</h1>
-        <span class="fd-badge-ha">{d.sizeHa.toFixed(2)} ha</span>
+  {#if loading}
+    <p class="fd-info">Betöltés…</p>
+  {:else if err && !data}
+    <p class="fd-err" role="alert">{err}</p>
+  {:else if !data}
+    <p class="fd-info">Nincs ilyen terület.</p>
+  {:else}
+    <header class="fd-topbar">
+      <div class="fd-breadcrumb">
+        <a href="/">Irányítópult</a>
+        <span class="fd-bc-sep">›</span>
+        <a href="/fields">Területek</a>
+        <span class="fd-bc-sep">›</span>
+        <span class="fd-bc-here">{data.name}</span>
       </div>
-      <div class="fd-actions">
-        <button type="button" class="fd-btn fd-btn--ghost">Szerkesztés</button>
-        <button type="button" class="fd-btn fd-btn--ghost">Megosztás</button>
-        <button type="button" class="fd-btn fd-btn--primary">+ Megjegyzés</button>
+      <div class="fd-head-row">
+        <div class="fd-titles">
+          <h1 class="fd-h1">Terület {data.name}</h1>
+          <span class="fd-badge-ha">{data.sizeHa.toFixed(2)} ha</span>
+        </div>
+        <div class="fd-actions">
+          <button type="button" class="fd-btn fd-btn--ghost" onclick={onDeleteField}>Törlés</button>
+          <button type="button" class="fd-btn fd-btn--primary" onclick={() => (dialogOpen = true)}>+ Előzmény</button>
+        </div>
       </div>
+    </header>
+
+    {#if err}
+      <p class="fd-err" role="alert">{err}</p>
+    {/if}
+
+    <div class="fd-grid">
+      <article class="fd-card fd-card--map">
+        <div class="fd-map-mock" role="img" aria-label="Terület a térképen">
+          <span class="fd-map-label">{data.name}</span>
+        </div>
+        <div class="fd-map-tools">
+          {#if data.geometry?.id}
+            <a href="/map/load/{data.geometry.id}" class="fd-map-link">Megnyitás térképen →</a>
+          {:else}
+            <span class="fd-muted-inline">Nincs csatolt geometria</span>
+          {/if}
+        </div>
+      </article>
+
+      <article class="fd-card">
+        <h2 class="fd-card-h">Terület áttekintés</h2>
+        <dl class="fd-dl">
+          <div><dt>Név</dt><dd>{data.name}</dd></div>
+          <div><dt>Méret</dt><dd>{data.sizeHa.toFixed(2)} ha</dd></div>
+          <div><dt>Növény</dt><dd>{data.cropType}</dd></div>
+          <div><dt>Státusz</dt><dd><span class="fd-pill">{data.status}</span></dd></div>
+          {#if data.owner}
+            <div><dt>Tulajdonos</dt><dd>{data.owner}</dd></div>
+          {/if}
+          {#if data.farmName}
+            <div><dt>Major</dt><dd>{data.farmName}</dd></div>
+          {/if}
+        </dl>
+      </article>
+
+      <article class="fd-card">
+        <h2 class="fd-card-h">Növénytörténet</h2>
+        {#if data.history.length === 0}
+          <p class="fd-muted">Még nincs rögzített előzmény.</p>
+        {:else}
+          <ul class="fd-timeline">
+            {#each data.history as h, i (h.id)}
+              <li class:fd-tl--first={i === 0}>
+                <span class="fd-tl-dot" class:fd-tl-dot--on={i === 0}></span>
+                <div>
+                  <p class="fd-tl-year">{h.season}</p>
+                  <p class="fd-tl-crop">{h.crop}</p>
+                  {#if h.note}
+                    <p class="fd-tl-note">{h.note}</p>
+                  {/if}
+                  <button
+                    type="button"
+                    class="fd-tl-del"
+                    onclick={() => onRemoveHistory(h.id)}
+                    disabled={removingHistory === h.id}
+                  >
+                    {removingHistory === h.id ? 'Törlés…' : 'Törlés'}
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </article>
+
+      {#if data.seasonTitle || data.planting || data.harvest || data.yieldEst || data.growth}
+        <article class="fd-card">
+          <h2 class="fd-card-h">Aktuális szezon</h2>
+          {#if data.seasonTitle}
+            <p class="fd-muted">{data.seasonTitle}</p>
+          {/if}
+          <dl class="fd-dl fd-dl--tight">
+            {#if data.planting}<div><dt>Vetés</dt><dd>{data.planting}</dd></div>{/if}
+            {#if data.harvest}<div><dt>Várható aratás</dt><dd>{data.harvest}</dd></div>{/if}
+            {#if data.yieldEst}<div><dt>Hozam becslés</dt><dd>{data.yieldEst}</dd></div>{/if}
+            {#if data.growth}<div><dt>Növekedés</dt><dd>{data.growth}</dd></div>{/if}
+          </dl>
+        </article>
+      {/if}
+
+      {#if data.soil || data.lastSample || data.weatherNote || data.soilNote}
+        <article class="fd-card">
+          <h2 class="fd-card-h">Talaj · környezet</h2>
+          <dl class="fd-dl fd-dl--tight">
+            {#if data.soil}<div><dt>Talaj</dt><dd>{data.soil}</dd></div>{/if}
+            {#if data.lastSample}<div><dt>Utolsó minta</dt><dd>{data.lastSample}</dd></div>{/if}
+            {#if data.weatherNote}<div><dt>Időjárás</dt><dd>{data.weatherNote}</dd></div>{/if}
+          </dl>
+          {#if data.soilNote}
+            <p class="fd-note">{data.soilNote}</p>
+          {/if}
+        </article>
+      {/if}
     </div>
-  </header>
 
-  <div class="fd-grid">
-    <article class="fd-card fd-card--map">
-      <div class="fd-map-mock" role="img" aria-label="Terület a térképen">
-        <span class="fd-map-label">{d.name}</span>
-      </div>
-      <div class="fd-map-tools">
-        <span>+ −</span>
-        <span>Térkép · Műhold</span>
-      </div>
+    <article class="fd-card fd-card--wide">
+      <h2 class="fd-card-h">Művelet napló</h2>
+      {#if ops.length === 0}
+        <p class="fd-muted">
+          Még nincs művelet rögzítve ehhez a területhez. Hozz létre egyet a <a href="/operations">Műveletek</a> oldalon.
+        </p>
+      {:else}
+        <div class="fd-table-wrap">
+          <table class="fd-table">
+            <thead>
+              <tr>
+                <th>Dátum</th>
+                <th>Típus</th>
+                <th>Gép</th>
+                <th>Növény</th>
+                <th>Megjegyzés</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each ops as row (row.id)}
+                <tr>
+                  <td>{fmtDate(row.startAt)}</td>
+                  <td>{row.typeLabel}</td>
+                  <td>{row.machinery ?? '—'}</td>
+                  <td>{row.crop ?? '—'}</td>
+                  <td>{row.statusNote ?? ''}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
     </article>
-
-    <article class="fd-card">
-      <h2 class="fd-card-h">Terület áttekintés</h2>
-      <dl class="fd-dl">
-        <div><dt>Név</dt><dd>{d.name}</dd></div>
-        <div><dt>Méret</dt><dd>{d.sizeHa} ha</dd></div>
-        <div><dt>Növény</dt><dd>{d.crop}</dd></div>
-        <div><dt>Státusz</dt><dd><span class="fd-pill">{d.status}</span></dd></div>
-        <div><dt>Tulajdonos</dt><dd>{d.owner}</dd></div>
-      </dl>
-    </article>
-
-    <article class="fd-card">
-      <h2 class="fd-card-h">Növénytörténet</h2>
-      <ul class="fd-timeline">
-        {#each d.history as h, i (h.year)}
-          <li class:fd-tl--first={i === 0}>
-            <span class="fd-tl-dot" class:fd-tl-dot--on={i === 0}></span>
-            <div>
-              <p class="fd-tl-year">{h.year}</p>
-              <p class="fd-tl-crop">{h.crop}</p>
-              <p class="fd-tl-note">{h.note}</p>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    </article>
-
-    <article class="fd-card">
-      <h2 class="fd-card-h">Aktuális szezon</h2>
-      <p class="fd-muted">{d.seasonTitle}</p>
-      <dl class="fd-dl fd-dl--tight">
-        <div><dt>Vetés</dt><dd>{d.planting}</dd></div>
-        <div><dt>Várható aratás</dt><dd>{d.harvest}</dd></div>
-        <div><dt>Hozam becslés</dt><dd>{d.yieldEst}</dd></div>
-        <div><dt>Növekedés</dt><dd>{d.growth}</dd></div>
-      </dl>
-    </article>
-
-    <article class="fd-card">
-      <h2 class="fd-card-h">Talaj · környezet</h2>
-      <dl class="fd-dl fd-dl--tight">
-        <div><dt>Talaj</dt><dd>{d.soil}</dd></div>
-        <div><dt>Utolsó minta</dt><dd>{d.lastSample}</dd></div>
-        <div><dt>Időjárás</dt><dd>{d.weatherNote}</dd></div>
-      </dl>
-      <p class="fd-note">{d.soilNote}</p>
-    </article>
-  </div>
-
-  <article class="fd-card fd-card--wide">
-    <h2 class="fd-card-h">Művelet napló</h2>
-    <div class="fd-table-wrap">
-      <table class="fd-table">
-        <thead>
-          <tr>
-            <th>Dátum</th>
-            <th>Típus</th>
-            <th>Gép</th>
-            <th>Végző</th>
-            <th>Megjegyzés</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each d.operations as row (row.date + row.type)}
-            <tr>
-              <td>{row.date}</td>
-              <td>{row.type}</td>
-              <td>{row.machine}</td>
-              <td>{row.operator}</td>
-              <td>{row.notes}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
-    <div class="fd-table-actions">
-      <button type="button" class="fd-btn fd-btn--primary">📅 Művelet ütemezése</button>
-      <button type="button" class="fd-btn fd-btn--ghost">Jelentések</button>
-      <button type="button" class="fd-btn fd-btn--ghost">Export</button>
-    </div>
-  </article>
+  {/if}
 </div>
+
+<NewHistoryDialog
+  open={dialogOpen}
+  onClose={() => (dialogOpen = false)}
+  fieldId={fieldId}
+  onCreated={() => void refresh()}
+/>
 
 <style>
   .fd {
     max-width: 72rem;
     margin: 0 auto;
+  }
+
+  .fd-info {
+    margin: 1rem;
+    padding: 1rem;
+    text-align: center;
+    color: #4a5568;
+  }
+
+  .fd-err {
+    margin: 0 0 1rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    background: #fff5f5;
+    border: 1px solid #feb2b2;
+    color: #c53030;
+    font-size: 0.85rem;
   }
 
   .fd-topbar {
@@ -147,10 +283,6 @@
     color: #fff;
     text-decoration: none;
     border-bottom: 1px solid rgba(255, 255, 255, 0.35);
-  }
-
-  .fd-breadcrumb a:hover {
-    border-bottom-color: #fff;
   }
 
   .fd-bc-sep {
@@ -215,18 +347,10 @@
     border-color: rgba(255, 255, 255, 0.35);
   }
 
-  .fd-btn--ghost:hover {
-    background: rgba(255, 255, 255, 0.25);
-  }
-
   .fd-btn--primary {
     background: #fff;
     color: #2d6a4f;
     border-color: #fff;
-  }
-
-  .fd-btn--primary:hover {
-    filter: brightness(1.05);
   }
 
   .fd-grid {
@@ -307,12 +431,27 @@
 
   .fd-map-tools {
     display: flex;
-    justify-content: space-between;
-    font-size: 0.72rem;
-    color: #6b7280;
-    padding: 0.45rem 0.75rem;
+    justify-content: center;
+    font-size: 0.8rem;
+    color: #4a5568;
+    padding: 0.55rem 0.75rem;
     border-top: 1px solid #e5e7eb;
     background: #f9fafb;
+  }
+
+  .fd-map-link {
+    color: #2d6a4f;
+    text-decoration: none;
+    font-weight: 700;
+  }
+
+  .fd-map-link:hover {
+    text-decoration: underline;
+  }
+
+  .fd-muted-inline {
+    color: #a0aec0;
+    font-style: italic;
   }
 
   .fd-card-h {
@@ -423,6 +562,28 @@
     color: #9ca3af;
   }
 
+  .fd-tl-del {
+    margin-top: 0.35rem;
+    font: inherit;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.2rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid #fed7d7;
+    background: #fff5f5;
+    color: #c53030;
+    cursor: pointer;
+  }
+
+  .fd-tl-del:hover:not(:disabled) {
+    background: #fff;
+  }
+
+  .fd-tl-del:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   .fd-note {
     margin: 0.85rem 0 0;
     padding: 0.65rem 0.75rem;
@@ -461,25 +622,5 @@
     letter-spacing: 0.05em;
     color: #6b7280;
     font-weight: 700;
-  }
-
-  .fd-table-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    justify-content: flex-end;
-    margin-top: 1rem;
-  }
-
-  .fd-table-actions .fd-btn--primary {
-    background: #40916c;
-    color: #fff;
-    border-color: #40916c;
-  }
-
-  .fd-table-actions .fd-btn--ghost {
-    background: #fff;
-    color: #374151;
-    border-color: #d1d5db;
   }
 </style>

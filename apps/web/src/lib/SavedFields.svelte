@@ -6,17 +6,30 @@
     listSavedFields,
     type SavedFieldSummary,
   } from './fieldGeometryApi'
+  import { listFields, type FieldSummary } from './fieldsApi'
+  import { hasApiBase } from './apiBase'
+  import NewFieldDialog from './forms/NewFieldDialog.svelte'
 
   let items = $state<SavedFieldSummary[]>([])
+  let fields = $state<FieldSummary[]>([])
   let loading = $state(true)
   let err = $state<string | null>(null)
   let deleting = $state<string | null>(null)
+  let promoteId = $state<string | null>(null)
+  let promoteName = $state<string>('')
 
   async function refresh(): Promise<void> {
     loading = true
     err = null
     try {
-      items = await listSavedFields()
+      const [s, f] = await Promise.all([
+        listSavedFields(),
+        hasApiBase()
+          ? listFields().catch(() => [] as FieldSummary[])
+          : Promise.resolve([] as FieldSummary[]),
+      ])
+      items = s
+      fields = f
     } catch (e) {
       err = (e as Error).message
       items = []
@@ -28,6 +41,10 @@
   onMount(() => {
     void refresh()
   })
+
+  function fieldFor(geometryId: string): FieldSummary | null {
+    return fields.find((f) => f.geometry?.id === geometryId) ?? null
+  }
 
   async function onDelete(id: string, name: string): Promise<void> {
     if (!confirm(`Törlöd: „${name}”?`)) return
@@ -54,6 +71,11 @@
       return iso
     }
   }
+
+  function startPromote(it: SavedFieldSummary): void {
+    promoteId = it.id
+    promoteName = it.name
+  }
 </script>
 
 <div class="saved-shell">
@@ -70,11 +92,6 @@
     <button type="button" class="btn btn-soft" onclick={() => refresh()} disabled={loading}>
       {loading ? 'Frissítés…' : 'Lista frissítése'}
     </button>
-    {#if items.length > 0 && !loading}
-      <p class="saved-count" aria-live="polite">
-        Összesen <strong>{items.length}</strong> mentett parcella (név szerinti kártyák lent).
-      </p>
-    {/if}
   </header>
 
   {#if err}
@@ -91,15 +108,24 @@
   {:else}
     <ul class="saved-list">
       {#each items as it (it.id)}
+        {@const field = fieldFor(it.id)}
         <li class="saved-card">
           <div class="saved-card-body">
             <h2 class="saved-name">{it.name}</h2>
             <p class="saved-meta">
               {fmtDate(it.createdAt)} · {it.rings.length} parcella (gyűrű)
+              {#if field}
+                · <a href="/fields/{field.id}" class="saved-link">{field.name} területhez kapcsolva</a>
+              {/if}
             </p>
           </div>
           <div class="saved-card-actions">
             <a class="btn btn-primary-agri" href="/map/load/{it.id}">Megnyitás térképen</a>
+            {#if !field && hasApiBase()}
+              <button type="button" class="btn btn-soft small" onclick={() => startPromote(it)}>
+                Területté alakítás
+              </button>
+            {/if}
             <button
               type="button"
               class="btn btn-ghost small"
@@ -114,6 +140,17 @@
     </ul>
   {/if}
 </div>
+
+<NewFieldDialog
+  open={promoteId !== null}
+  onClose={() => (promoteId = null)}
+  geometryInputId={promoteId ?? undefined}
+  initialName={promoteName}
+  onCreated={() => {
+    promoteId = null
+    void refresh()
+  }}
+/>
 
 <style>
   .saved-shell {
@@ -167,11 +204,9 @@
     color: color-mix(in srgb, var(--text) 82%, var(--accent));
   }
 
-  .saved-count {
-    margin: 1rem 0 0;
-    font-size: 0.88rem;
-    color: var(--text);
-    line-height: 1.45;
+  .saved-link {
+    color: color-mix(in srgb, var(--text) 78%, var(--accent));
+    font-weight: 600;
   }
 
   .saved-err {

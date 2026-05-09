@@ -2,7 +2,9 @@
   import FieldDetailPage from '$lib/FieldDetailPage.svelte'
   import { page } from '$app/state'
 
-  const id = $derived(decodeURIComponent(page.params.id ?? 'A-01'))
+  const id = $derived(decodeURIComponent(page.params.id ?? ''))
 </script>
 
-<FieldDetailPage fieldId={id} />
+{#key id}
+  <FieldDetailPage fieldId={id} />
+{/key}

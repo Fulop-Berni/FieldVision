@@ -1,25 +1,114 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import {
-    CALENDAR_OPS,
-    OPERATION_FILTERS,
-    UPCOMING_OPS,
-    type CalendarOp,
-  } from './demoData'
+    deleteOperation,
+    getOperationFilters,
+    listOperations,
+    listUpcomingOperations,
+    type OperationFilter,
+    type OperationSummary,
+    type OperationType,
+  } from './operationsApi'
+  import { listFields, type FieldSummary } from './fieldsApi'
+  import NewOperationDialog from './forms/NewOperationDialog.svelte'
 
-  const slotLabels = ['6:00', '7:00', '8:00', '9:00', '10:00', '11:00', '12:00', '13:00', '14:00']
-  const days = ['Okt 23', 'Okt 24', 'Okt 25', 'Okt 26', 'Okt 27', 'Okt 28', 'Okt 29']
+  const SLOT_HOURS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
 
-  let filterOn = $state(
-    Object.fromEntries(
-      OPERATION_FILTERS.map((f) => [
-        f.key,
-        f.key === 'sowing' || f.key === 'irrigation' || f.key === 'harvesting',
-      ]),
-    ) as Record<CalendarOp['type'], boolean>,
-  )
+  function startOfWeek(d: Date): Date {
+    const r = new Date(d)
+    r.setHours(0, 0, 0, 0)
+    const day = r.getDay()
+    const offset = day === 0 ? -6 : 1 - day
+    r.setDate(r.getDate() + offset)
+    return r
+  }
 
-  function typeColor(t: CalendarOp['type']): string {
-    const m: Record<CalendarOp['type'], string> = {
+  function fmtDayLabel(d: Date): string {
+    return new Intl.DateTimeFormat('hu-HU', {
+      month: 'short',
+      day: 'numeric',
+    }).format(d)
+  }
+
+  function fmtRangeLabel(from: Date, to: Date): string {
+    const f = new Intl.DateTimeFormat('hu-HU', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    })
+    return `${f.format(from)} – ${f.format(to)}`
+  }
+
+  let weekStart = $state(startOfWeek(new Date()))
+  const weekEnd = $derived.by(() => {
+    const d = new Date(weekStart)
+    d.setDate(d.getDate() + 6)
+    d.setHours(23, 59, 59, 999)
+    return d
+  })
+
+  const days = $derived.by(() => {
+    const out: { date: Date; label: string }[] = []
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(weekStart)
+      d.setDate(weekStart.getDate() + i)
+      out.push({ date: d, label: fmtDayLabel(d) })
+    }
+    return out
+  })
+
+  let ops = $state<OperationSummary[]>([])
+  let filters = $state<OperationFilter[]>([])
+  let upcoming = $state<OperationSummary[]>([])
+  let fields = $state<FieldSummary[]>([])
+  let filterOn = $state<Record<OperationType, boolean>>({
+    sowing: true,
+    fertilizing: true,
+    irrigation: true,
+    harvesting: true,
+    pesticide: true,
+  })
+  let detail = $state<OperationSummary | null>(null)
+  let dialogOpen = $state(false)
+  let loading = $state(true)
+  let err = $state<string | null>(null)
+
+  async function refresh(): Promise<void> {
+    loading = true
+    err = null
+    try {
+      const fromIso = weekStart.toISOString()
+      const toIso = weekEnd.toISOString()
+      const [o, f, u, fs] = await Promise.all([
+        listOperations({ from: fromIso, to: toIso }),
+        getOperationFilters({ from: fromIso, to: toIso }),
+        listUpcomingOperations(3),
+        listFields(),
+      ])
+      ops = o
+      filters = f
+      upcoming = u
+      fields = fs
+    } catch (e) {
+      err = (e as Error).message
+    } finally {
+      loading = false
+    }
+  }
+
+  onMount(() => {
+    void refresh()
+  })
+
+  function shiftWeek(deltaDays: number): void {
+    const next = new Date(weekStart)
+    next.setDate(weekStart.getDate() + deltaDays)
+    weekStart = startOfWeek(next)
+    void refresh()
+  }
+
+  function typeColor(t: OperationType): string {
+    const m: Record<OperationType, string> = {
       sowing: '#3182ce',
       fertilizing: '#38a169',
       irrigation: '#319795',
@@ -29,18 +118,68 @@
     return m[t]
   }
 
-  let detail = $state<CalendarOp | null>(null)
+  /** Compute (dayIdx, startCol, endCol) within the visible week + slot grid. Returns null if out of view. */
+  function placeOp(op: OperationSummary): {
+    dayIdx: number
+    startCol: number
+    endCol: number
+  } | null {
+    const start = new Date(op.startAt)
+    const end = new Date(op.endAt)
+    if (end < weekStart || start > weekEnd) return null
+    const dayIdx = Math.max(
+      0,
+      Math.min(
+        6,
+        Math.floor((start.getTime() - weekStart.getTime()) / 86_400_000),
+      ),
+    )
+    const sH = start.getHours() + start.getMinutes() / 60
+    const eH = end.getHours() + end.getMinutes() / 60
+    const first = SLOT_HOURS[0]!
+    const last = SLOT_HOURS[SLOT_HOURS.length - 1]!
+    const sCol = Math.max(1, Math.round(sH - first) + 1)
+    const eCol = Math.max(sCol, Math.min(SLOT_HOURS.length, Math.round(eH - first) + 1))
+    if (eCol < 1 || sCol > SLOT_HOURS.length) return null
+    return { dayIdx, startCol: sCol, endCol: eCol }
+  }
 
-  function isTypeVisible(op: CalendarOp): boolean {
-    return filterOn[op.type] !== false
+  function isTypeVisible(t: OperationType): boolean {
+    return filterOn[t] !== false
+  }
+
+  function fmtOpDate(iso: string): string {
+    const d = new Date(iso)
+    return new Intl.DateTimeFormat('hu-HU', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d)
+  }
+
+  async function onDeleteDetail(): Promise<void> {
+    if (!detail) return
+    if (!confirm(`Törlöd: „${detail.title}”?`)) return
+    try {
+      await deleteOperation(detail.id)
+      detail = null
+      await refresh()
+    } catch (e) {
+      err = (e as Error).message
+    }
   }
 </script>
 
 <div class="op">
+  {#if err}
+    <p class="op-err" role="alert">{err}</p>
+  {/if}
   <div class="op-layout">
     <aside class="op-filters" aria-label="Szűrők">
       <h2 class="op-f-h">Művelet típus</h2>
-      {#each OPERATION_FILTERS as f (f.key)}
+      {#each filters as f (f.key)}
         <label class="op-f-row">
           <input
             type="checkbox"
@@ -60,70 +199,88 @@
       <header class="op-cal-head">
         <div>
           <h1 class="op-h1">Művelet naptár</h1>
-          <p class="op-range">2023. okt. 23. – okt. 29.</p>
+          <p class="op-range">{fmtRangeLabel(weekStart, weekEnd)}</p>
         </div>
-        <div class="op-seg">
-          <button type="button" class="op-seg-btn op-seg-btn--on">Naptár</button>
-          <button type="button" class="op-seg-btn" disabled>Lista</button>
-          <button type="button" class="op-seg-btn" disabled>Gantt</button>
+        <div class="op-week-nav">
+          <button type="button" class="op-week-btn" onclick={() => shiftWeek(-7)}>← Előző</button>
+          <button type="button" class="op-week-btn" onclick={() => shiftWeek(7)}>Köv. →</button>
         </div>
-        <button type="button" class="op-new">+ Új művelet</button>
+        <button type="button" class="op-new" onclick={() => (dialogOpen = true)}>+ Új művelet</button>
       </header>
 
       <div class="op-grid-wrap">
         <div class="op-cal">
           <div class="op-cal-head-row">
             <div class="op-cal-corner"></div>
-            {#each slotLabels as h (h)}
-              <div class="op-cal-hour">{h}</div>
+            {#each SLOT_HOURS as h (h)}
+              <div class="op-cal-hour">{h}:00</div>
             {/each}
           </div>
-          {#each days as day, di (day)}
+          {#each days as day, di (day.date.toISOString())}
             <div class="op-cal-day">
-              <div class="op-cal-day-label">{day}</div>
-              <div class="op-cal-track">
-                {#each slotLabels as __ (__)}
+              <div class="op-cal-day-label">{day.label}</div>
+              <div class="op-cal-track" style="--cols: {SLOT_HOURS.length}">
+                {#each SLOT_HOURS as _h (_h)}
                   <div class="op-cal-cell"></div>
                 {/each}
-                {#each CALENDAR_OPS.filter((o) => o.dayIndex === di && isTypeVisible(o)) as ev (ev.id)}
-                  <button
-                    type="button"
-                    class="op-block"
-                    style="--c:{typeColor(ev.type)};grid-column:{ev.startCol} / {ev.endCol + 1};grid-row:1"
-                    onclick={() => (detail = ev)}
-                  >
-                    <span class="op-block-t">{ev.typeLabel} — {ev.fieldId}</span>
-                    <span class="op-block-s">{ev.machinery}</span>
-                    {#if ev.statusNote}
-                      <span class="op-block-st">{ev.statusNote}</span>
-                    {/if}
-                  </button>
+                {#each ops as ev (ev.id)}
+                  {@const place = placeOp(ev)}
+                  {#if place && place.dayIdx === di && isTypeVisible(ev.type)}
+                    <button
+                      type="button"
+                      class="op-block"
+                      style="--c:{typeColor(ev.type)};grid-column:{place.startCol} / {place.endCol + 1};grid-row:1"
+                      onclick={() => (detail = ev)}
+                    >
+                      <span class="op-block-t">
+                        {ev.typeLabel}{ev.fieldName ? ` — ${ev.fieldName}` : ''}
+                      </span>
+                      {#if ev.machinery}
+                        <span class="op-block-s">{ev.machinery}</span>
+                      {/if}
+                      {#if ev.statusNote}
+                        <span class="op-block-st">{ev.statusNote}</span>
+                      {/if}
+                    </button>
+                  {/if}
                 {/each}
               </div>
             </div>
           {/each}
         </div>
       </div>
+
+      {#if !loading && ops.length === 0}
+        <p class="op-empty">
+          Ezen a héten nincs művelet. Hozz létre egyet a <strong>+ Új művelet</strong> gombbal.
+        </p>
+      {/if}
     </div>
 
     <aside class="op-up">
       <h2 class="op-f-h">Következő műveletek</h2>
-      <ol class="op-up-list">
-        {#each UPCOMING_OPS as u, i (i)}
-          <li class="op-up-item">
-            <span class="op-up-n">{i + 1}</span>
-            <div>
-              <p class="op-up-t">{u.title}</p>
-              <p class="op-up-m">{u.meta}</p>
-              <p class="op-up-p" data-p={u.priority}>
-                {#if u.priority === 'high'}🔴{/if}
-                {#if u.priority === 'med'}🟠{/if}
-                {#if u.priority === 'low'}🟢{/if}
-              </p>
-            </div>
-          </li>
-        {/each}
-      </ol>
+      {#if upcoming.length === 0}
+        <p class="op-empty-line">Nincs ütemezett művelet.</p>
+      {:else}
+        <ol class="op-up-list">
+          {#each upcoming as u, i (u.id)}
+            <li class="op-up-item">
+              <span class="op-up-n">{i + 1}</span>
+              <div>
+                <p class="op-up-t">{u.title}</p>
+                <p class="op-up-m">{fmtOpDate(u.startAt)}</p>
+                {#if u.priority}
+                  <p class="op-up-p" data-p={u.priority}>
+                    {#if u.priority === 'high'}🔴 Magas{/if}
+                    {#if u.priority === 'med'}🟠 Normál{/if}
+                    {#if u.priority === 'low'}🟢 Alacsony{/if}
+                  </p>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ol>
+      {/if}
     </aside>
   </div>
 
@@ -145,37 +302,41 @@
             >
             <div>
               <p class="op-mod-t">{detail.title}</p>
-              <p class="op-mod-d">2023. okt. {23 + detail.dayIndex}. · időpont (demo)</p>
+              <p class="op-mod-d">{fmtOpDate(detail.startAt)} – {fmtOpDate(detail.endAt)}</p>
             </div>
           </div>
           <div class="op-mod-grid">
             <div>
               <h3 class="op-mod-sec">Erőforrások</h3>
               <ul class="op-mod-ul">
-                <li>Kezelő: <strong>Mike Davies</strong></li>
-                <li>Gép: <strong>{detail.machinery}</strong></li>
-                <li>Forrás: <strong>Tározó A</strong></li>
+                <li>Típus: <strong>{detail.typeLabel}</strong></li>
+                {#if detail.fieldName}
+                  <li>Terület: <strong>{detail.fieldName}</strong></li>
+                {/if}
+                {#if detail.machinery}
+                  <li>Gép: <strong>{detail.machinery}</strong></li>
+                {/if}
+                {#if detail.crop}
+                  <li>Növény: <strong>{detail.crop}</strong></li>
+                {/if}
               </ul>
             </div>
             <div>
-              <h3 class="op-mod-sec">Anyagok</h3>
+              <h3 class="op-mod-sec">Státusz</h3>
               <ul class="op-mod-ul">
-                <li>Víz: <strong>15 000 l</strong> (példa)</li>
+                {#if detail.priority}
+                  <li>Prioritás: <strong>{detail.priority}</strong></li>
+                {/if}
+                {#if detail.statusNote}
+                  <li>{detail.statusNote}</li>
+                {:else}
+                  <li class="op-muted">— nincs megjegyzés —</li>
+                {/if}
               </ul>
             </div>
           </div>
-          <div class="op-steps">
-            <span>Tervezett</span>
-            <span class="op-steps-on">Folyamatban</span>
-            <span>Kész</span>
-          </div>
-          <label class="op-notes-l">
-            Megjegyzés
-            <textarea readonly rows="3" class="op-notes">Ellenőrizd a talajnedvességet. Szivattyú üzem optimalizálása.</textarea>
-          </label>
-          <div class="op-att">
-            <span class="op-att-f">📄 Talaj_C02.pdf</span>
-            <span class="op-att-f">📊 Gép_napló.xlsx</span>
+          <div class="op-modal-actions">
+            <button type="button" class="op-del" onclick={onDeleteDetail}>Törlés</button>
           </div>
         </div>
       </div>
@@ -183,10 +344,27 @@
   {/if}
 </div>
 
+<NewOperationDialog
+  open={dialogOpen}
+  onClose={() => (dialogOpen = false)}
+  fields={fields}
+  onCreated={() => void refresh()}
+/>
+
 <style>
   .op {
     max-width: 88rem;
     margin: 0 auto;
+  }
+
+  .op-err {
+    margin: 0 0 0.85rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    background: #fff5f5;
+    border: 1px solid #feb2b2;
+    color: #c53030;
+    font-size: 0.85rem;
   }
 
   .op-layout {
@@ -202,7 +380,8 @@
     }
   }
 
-  .op-filters {
+  .op-filters,
+  .op-up {
     background: #fff;
     border: 1px solid #e2e8f0;
     border-radius: 12px;
@@ -272,36 +451,25 @@
     color: #718096;
   }
 
-  .op-seg {
+  .op-week-nav {
     display: flex;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    overflow: hidden;
+    gap: 0.35rem;
   }
 
-  .op-seg-btn {
+  .op-week-btn {
     font: inherit;
     font-size: 0.78rem;
     font-weight: 600;
     padding: 0.4rem 0.65rem;
-    border: none;
+    border: 1px solid #e2e8f0;
     background: #fff;
     color: #4a5568;
+    border-radius: 8px;
     cursor: pointer;
   }
 
-  .op-seg-btn + .op-seg-btn {
-    border-left: 1px solid #e2e8f0;
-  }
-
-  .op-seg-btn--on {
-    background: #edf2f7;
-    color: #1a202c;
-  }
-
-  .op-seg-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
+  .op-week-btn:hover {
+    border-color: #cbd5e0;
   }
 
   .op-new {
@@ -324,12 +492,12 @@
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
-    min-width: 620px;
+    min-width: 720px;
   }
 
   .op-cal-head-row {
     display: grid;
-    grid-template-columns: 5rem repeat(9, minmax(3.2rem, 1fr));
+    grid-template-columns: 5rem repeat(13, minmax(2.6rem, 1fr));
     gap: 1px;
     align-items: stretch;
   }
@@ -340,12 +508,11 @@
 
   .op-cal-hour {
     background: #edf2f7;
-    font-size: 0.68rem;
+    font-size: 0.65rem;
     font-weight: 700;
     color: #4a5568;
     text-align: center;
     padding: 0.4rem 0.2rem;
-    border-radius: 0;
   }
 
   .op-cal-hour:last-child {
@@ -373,7 +540,7 @@
 
   .op-cal-track {
     display: grid;
-    grid-template-columns: repeat(9, minmax(3.2rem, 1fr));
+    grid-template-columns: repeat(var(--cols, 13), minmax(2.6rem, 1fr));
     grid-template-rows: minmax(2.85rem, auto);
     gap: 1px;
     background: #e2e8f0;
@@ -428,11 +595,21 @@
     color: #805ad5;
   }
 
-  .op-up {
-    background: #fff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
+  .op-empty {
+    margin: 1rem 0 0;
     padding: 1rem;
+    text-align: center;
+    background: #f7fafc;
+    border: 1px dashed #cbd5e0;
+    border-radius: 10px;
+    color: #4a5568;
+    font-size: 0.88rem;
+  }
+
+  .op-empty-line {
+    margin: 0;
+    font-size: 0.85rem;
+    color: #718096;
   }
 
   .op-up-list {
@@ -479,7 +656,7 @@
 
   .op-up-p {
     margin: 0.25rem 0 0;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
   }
 
   .op-modal-back {
@@ -592,57 +769,31 @@
     line-height: 1.5;
   }
 
-  .op-steps {
+  .op-muted {
+    color: #a0aec0;
+    list-style: none;
+    padding-left: 0;
+  }
+
+  .op-modal-actions {
     display: flex;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-    margin-bottom: 1rem;
-    font-size: 0.75rem;
+    justify-content: flex-end;
+    margin-top: 0.85rem;
   }
 
-  .op-steps span {
-    padding: 0.35rem 0.55rem;
-    border-radius: 999px;
-    background: #f7fafc;
-    color: #718096;
-  }
-
-  .op-steps-on {
-    background: #3182ce !important;
-    color: #fff !important;
-    font-weight: 700;
-  }
-
-  .op-notes-l {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: #718096;
-  }
-
-  .op-notes {
+  .op-del {
     font: inherit;
-    padding: 0.55rem 0.65rem;
-    border: 1px solid #e2e8f0;
+    font-size: 0.85rem;
+    font-weight: 700;
+    padding: 0.5rem 1rem;
+    border: 1px solid #fed7d7;
     border-radius: 8px;
-    resize: vertical;
+    background: #fff5f5;
+    color: #c53030;
+    cursor: pointer;
   }
 
-  .op-att {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-  }
-
-  .op-att-f {
-    font-size: 0.8rem;
-    padding: 0.35rem 0.55rem;
-    background: #f7fafc;
-    border-radius: 6px;
-    color: #2b6cb0;
-    font-weight: 600;
+  .op-del:hover {
+    background: #fff;
   }
 </style>

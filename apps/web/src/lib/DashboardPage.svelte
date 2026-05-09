@@ -1,27 +1,150 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import { CROP_STYLE, DEMO_USER, type CropKey } from './demoData'
+  import { listActivity, type ActivityItem } from './activityApi'
+  import { getDashboardStats, type DashboardStats } from './dashboardApi'
+  import { listFields, type FieldSummary } from './fieldsApi'
   import {
-    DASHBOARD_STATS,
-    DEMO_FIELDS,
-    CROP_STYLE,
-    RECENT_ACTIVITY,
-    WEATHER_FORECAST,
-    WEATHER_NOW,
-    DEMO_USER,
-  } from './demoData'
+    DEFAULT_WEATHER_LAT,
+    DEFAULT_WEATHER_LNG,
+    getCurrentWeather,
+    getForecast,
+    type CurrentWeather,
+    type ForecastDay,
+  } from './weatherApi'
+
+  let stats = $state<DashboardStats | null>(null)
+  let fields = $state<FieldSummary[]>([])
+  let activity = $state<ActivityItem[]>([])
+  let weather = $state<CurrentWeather | null>(null)
+  let forecast = $state<ForecastDay[]>([])
+  let weatherErr = $state<string | null>(null)
+  let dataErr = $state<string | null>(null)
+  let loading = $state(true)
+
+  function fmtRelative(iso: string): string {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    const diffMs = Date.now() - d.getTime()
+    const min = Math.round(diffMs / 60_000)
+    if (min < 1) return 'most'
+    if (min < 60) return `${min} perce`
+    const h = Math.round(min / 60)
+    if (h < 48) return `${h} órája`
+    const days = Math.round(h / 24)
+    return `${days} napja`
+  }
+
+  function todayHu(): string {
+    const f = new Intl.DateTimeFormat('hu-HU', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    })
+    const t = new Intl.DateTimeFormat('hu-HU', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    const now = new Date()
+    return `${f.format(now)} · utolsó frissítés: ${t.format(now)}`
+  }
+
+  async function loadCore(): Promise<void> {
+    dataErr = null
+    try {
+      const [s, f, a] = await Promise.all([
+        getDashboardStats(),
+        listFields(),
+        listActivity(5),
+      ])
+      stats = s
+      fields = f
+      activity = a
+    } catch (e) {
+      dataErr = (e as Error).message
+    }
+  }
+
+  async function loadWeather(): Promise<void> {
+    weatherErr = null
+    try {
+      const [now, fc] = await Promise.all([
+        getCurrentWeather(DEFAULT_WEATHER_LAT, DEFAULT_WEATHER_LNG),
+        getForecast(DEFAULT_WEATHER_LAT, DEFAULT_WEATHER_LNG, 5),
+      ])
+      weather = now
+      forecast = fc
+    } catch (e) {
+      weatherErr = (e as Error).message
+    }
+  }
+
+  onMount(() => {
+    void (async () => {
+      await Promise.all([loadCore(), loadWeather()])
+      loading = false
+    })()
+  })
+
+  function cropStyleFor(key: string) {
+    return CROP_STYLE[key as CropKey] ?? null
+  }
+
+  const totalSizeHa = $derived(
+    fields.reduce((acc, f) => acc + (Number.isFinite(f.sizeHa) ? f.sizeHa : 0), 0),
+  )
+
+  const statCards = $derived([
+    {
+      key: 'fields',
+      label: 'Összes terület',
+      value: stats ? String(stats.fieldsCount) : '0',
+      sub: `${totalSizeHa.toFixed(1)} ha`,
+      icon: '📍',
+      tone: 'green',
+    },
+    {
+      key: 'machinery',
+      label: 'Aktív gépek',
+      value: stats ? String(stats.equipmentCount) : '0',
+      sub: stats ? `${stats.equipmentInUse} használatban` : '—',
+      icon: '🚜',
+      tone: 'green',
+    },
+    {
+      key: 'ops',
+      label: 'Függő műveletek',
+      value: stats ? String(stats.activeOperationsCount) : '0',
+      sub: stats ? `${stats.upcomingHigh} sürgős` : '—',
+      icon: '📋',
+      tone: stats && stats.upcomingHigh > 0 ? 'red' : 'green',
+    },
+    {
+      key: 'yield',
+      label: 'Becsült éves hozam',
+      value: stats ? `${stats.totalYieldT.toLocaleString('hu-HU')} t` : '0 t',
+      sub: stats && stats.totalYieldT > 0 ? 'becslés a területek alapján' : 'add meg a hozamot a területeknél',
+      icon: '🌾',
+      tone: 'amber',
+    },
+  ])
 </script>
 
 <section class="db" aria-label="Irányítópult">
   <header class="db-hello">
     <div>
       <h1 class="db-title">Üdv újra, {DEMO_USER.name}.</h1>
-      <p class="db-sub">
-        Hétfő, 2024. október 28. · utolsó frissítés: 09:30
-      </p>
+      <p class="db-sub">{todayHu()}</p>
     </div>
   </header>
 
+  {#if dataErr}
+    <p class="db-err" role="alert">Adatok betöltése sikertelen: {dataErr}</p>
+  {/if}
+
   <div class="db-stats">
-    {#each DASHBOARD_STATS as s (s.key)}
+    {#each statCards as s (s.key)}
       <article class="db-stat db-stat--{s.tone}">
         <span class="db-stat-ico" aria-hidden="true">{s.icon}</span>
         <div class="db-stat-body">
@@ -39,22 +162,29 @@
         <h2 class="db-card-title">Területek áttekintése</h2>
         <a class="db-link" href="/map">Térkép megnyitása →</a>
       </div>
-      <div class="db-map-preview" role="img" aria-label="Demo térkép borító">
+      <div class="db-map-preview" role="img" aria-label="Területek borító">
         <div class="db-map-preview-inner">
-          {#each DEMO_FIELDS.slice(0, 5) as f, i (f.id)}
-            <div
+          {#if fields.length === 0 && !loading}
+            <div class="db-empty">
+              <p>Még nincs terület rögzítve.</p>
+              <a class="db-empty-cta" href="/fields">Új terület felvétele →</a>
+            </div>
+          {/if}
+          {#each fields.slice(0, 5) as f, i (f.id)}
+            <a
               class="db-parcel"
+              href="/fields/{f.id}"
               style="
                 --p:{20 + i * 9}%;
                 --q:{15 + (i % 3) * 22}%;
                 --w:{18 + (i % 2) * 8}%;
                 --h:{12 + (i % 3) * 5}%;
-                --fill:{CROP_STYLE[f.cropKey].fill};
-                --stroke:{CROP_STYLE[f.cropKey].stroke};
+                --fill:{cropStyleFor(f.cropKey)?.fill ?? 'rgba(140,145,155,0.4)'};
+                --stroke:{cropStyleFor(f.cropKey)?.stroke ?? '#6b7280'};
               "
             >
-              <span class="db-parcel-tag">{f.id}</span>
-            </div>
+              <span class="db-parcel-tag">{f.name}</span>
+            </a>
           {/each}
         </div>
       </div>
@@ -69,39 +199,49 @@
     <div class="db-col-right">
       <article class="db-widget">
         <h2 class="db-widget-title">Legutóbbi történések</h2>
-        <ul class="db-feed">
-          {#each RECENT_ACTIVITY as ev, i (i)}
-            <li class="db-feed-item">
-              <span class="db-feed-dot"></span>
-              <div>
-                <p class="db-feed-k">{ev.title}</p>
-                <p class="db-feed-t">{ev.text}</p>
-                <p class="db-feed-w">{ev.when}</p>
-              </div>
-            </li>
-          {/each}
-        </ul>
+        {#if activity.length === 0}
+          <p class="db-empty-line">Még nincs tevékenység rögzítve.</p>
+        {:else}
+          <ul class="db-feed">
+            {#each activity as ev (ev.id)}
+              <li class="db-feed-item">
+                <span class="db-feed-dot"></span>
+                <div>
+                  <p class="db-feed-k">{ev.title}</p>
+                  <p class="db-feed-t">{ev.text}</p>
+                  <p class="db-feed-w">{fmtRelative(ev.happenedAt)}</p>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </article>
 
       <article class="db-widget db-weather">
-        <div class="db-weather-now">
-          <span class="db-w-emoji" aria-hidden="true">☀️</span>
-          <div>
-            <p class="db-w-label">{WEATHER_NOW.label}</p>
-            <p class="db-w-temp">{WEATHER_NOW.tempC}°C</p>
-            <p class="db-w-meta">Szél {WEATHER_NOW.wind} · Páratartalom {WEATHER_NOW.humidity}</p>
-          </div>
-        </div>
-        <div class="db-forecast">
-          {#each WEATHER_FORECAST as d (d.day)}
-            <div class="db-fc-day">
-              <span class="db-fc-d">{d.day}</span>
-              <span class="db-fc-i">{d.icon}</span>
-              <span class="db-fc-t">{d.hi}° / {d.lo}°</span>
-              <span class="db-fc-w">{d.w}</span>
+        {#if weatherErr}
+          <p class="db-empty-line">Időjárás nem érhető el: {weatherErr}</p>
+        {:else if !weather}
+          <p class="db-empty-line">Időjárás betöltése…</p>
+        {:else}
+          <div class="db-weather-now">
+            <span class="db-w-emoji" aria-hidden="true">{weather.icon}</span>
+            <div>
+              <p class="db-w-label">{weather.label}</p>
+              <p class="db-w-temp">{weather.tempC}°C</p>
+              <p class="db-w-meta">Szél {weather.wind} · Páratartalom {weather.humidity}</p>
             </div>
-          {/each}
-        </div>
+          </div>
+          <div class="db-forecast">
+            {#each forecast as d, i (d.day + i)}
+              <div class="db-fc-day">
+                <span class="db-fc-d">{d.day}</span>
+                <span class="db-fc-i">{d.icon}</span>
+                <span class="db-fc-t">{d.hi}° / {d.lo}°</span>
+                <span class="db-fc-w">{d.w}</span>
+              </div>
+            {/each}
+          </div>
+        {/if}
       </article>
     </div>
   </div>
@@ -129,6 +269,16 @@
     margin: 0;
     font-size: 0.9rem;
     color: #718096;
+  }
+
+  .db-err {
+    margin: 0 0 1rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    background: #fff5f5;
+    border: 1px solid #feb2b2;
+    color: #c53030;
+    font-size: 0.85rem;
   }
 
   .db-stats {
@@ -249,6 +399,32 @@
     inset: 0;
   }
 
+  .db-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    gap: 0.5rem;
+    text-align: center;
+    padding: 1rem;
+  }
+
+  .db-empty-cta {
+    color: #fff;
+    text-decoration: underline;
+    font-weight: 700;
+  }
+
+  .db-empty-line {
+    margin: 0;
+    font-size: 0.85rem;
+    color: #718096;
+  }
+
   .db-parcel {
     position: absolute;
     left: var(--p);
@@ -262,6 +438,7 @@
     align-items: center;
     justify-content: center;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    text-decoration: none;
   }
 
   .db-parcel-tag {
@@ -408,12 +585,6 @@
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     gap: 0.35rem;
-  }
-
-  @media (max-width: 600px) {
-    .db-forecast {
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-    }
   }
 
   .db-fc-day {
