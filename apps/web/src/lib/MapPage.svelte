@@ -21,6 +21,8 @@
   import { parseStereo70MultiText, parseStereoNumber } from './parseStereo70Text'
   import {
     createEmptySegmentRow,
+    formatLengthEuropean,
+    formatStereoEuropean,
     segmentLengthM,
     segmentRowsToRing,
     stereoRingToSegmentRows,
@@ -32,9 +34,53 @@
     extractTextFromDocumentSlots,
     extractTextFromImageFilePreferAi,
     rowsToLineText,
+    type DocumentExtractMeta,
   } from './documentExtractApi'
   import { terminateOcrEngine } from './tesseractOcr'
-  import { CROP_STYLE, DEMO_FIELDS, type DemoField } from './demoData'
+  import { CROP_STYLE, type CropKey } from './demoData'
+  import { createField, listFields, type FieldSummary } from './fieldsApi'
+
+  type OverlayField = {
+    id: string
+    name: string
+    cropKey: string
+    cropType: string
+    sizeHa: number
+    status: string
+    harvestWindow: string | null
+    farmName: string | null
+    rings: [number, number][][]
+    geometryInputId: string | null
+  }
+
+  function summaryToOverlay(f: FieldSummary): OverlayField | null {
+    const g = f.geometry?.geojson
+    if (!g) return null
+    const ringsLngLat: [number, number][][] =
+      g.type === 'Polygon'
+        ? g.coordinates
+        : g.type === 'MultiPolygon'
+          ? g.coordinates.map((p) => p[0]!).filter(Boolean)
+          : []
+    if (ringsLngLat.length === 0) return null
+    const ringsLatLng = ringsLngLat.map((r) => r.map(([lng, lat]) => [lat, lng] as [number, number]))
+    return {
+      id: f.id,
+      name: f.name,
+      cropKey: f.cropKey,
+      cropType: f.cropType,
+      sizeHa: f.sizeHa,
+      status: f.status,
+      harvestWindow: f.harvestWindow,
+      farmName: f.farmName,
+      rings: ringsLatLng,
+      geometryInputId: f.geometry?.id ?? null,
+    }
+  }
+
+  function cropStyleFor(key: string): { fill: string; stroke: string; label: string } {
+    return CROP_STYLE[key as CropKey] ?? { fill: 'rgba(140,145,155,0.4)', stroke: '#6b7280', label: key }
+  }
 
   let { loadFieldId = undefined }: { loadFieldId?: string } = $props()
 
@@ -72,6 +118,7 @@
   let container: HTMLDivElement | undefined = $state()
   let map: L.Map | undefined
   let demoFieldsLayer: L.LayerGroup | undefined
+  let overlayFields = $state<OverlayField[]>([])
   let parcelLayer: L.LayerGroup | undefined
   let drawOverlayGroup: L.LayerGroup | undefined
   let tileOsm: L.TileLayer | undefined
@@ -92,6 +139,7 @@
   let ocrBusy = $state(false)
   let ocrInFlight = 0
   let fieldSaveName = $state('')
+  let saveAlsoAsField = $state(false)
   let saveBusy = $state(false)
   let saveMessage = $state<string | null>(null)
 
@@ -99,7 +147,7 @@
   let fieldListOpen = $state(true)
   let gridOverlayOn = $state(false)
   let cursorLabel = $state('—')
-  let hoverParcel = $state<DemoField | null>(null)
+  let hoverParcel = $state<OverlayField | null>(null)
   let hoverParcelPos = $state({ x: 0, y: 0 })
 
   function setBaseLayer(satellite: boolean): void {
@@ -114,37 +162,54 @@
     }
   }
 
-  function paintDemoParcels(): void {
+  function paintFieldOverlays(): void {
     if (!map || !demoFieldsLayer) return
     demoFieldsLayer.clearLayers()
-    for (const f of DEMO_FIELDS) {
-      const st = CROP_STYLE[f.cropKey]
-      const poly = L.polygon(f.ringLatLng, {
-        color: st.stroke,
-        weight: 2,
-        fillColor: st.stroke,
-        fillOpacity: 0.38,
-      }).addTo(demoFieldsLayer)
-      poly.bindTooltip(
-        `<div class="fv-lp-title">${f.id}</div><div class="fv-lp-sub">${f.cropType} · ${f.sizeHa} ha</div>`,
-        {
-          permanent: true,
-          direction: 'center',
-          className: 'fv-lp-tt',
-        },
-      )
-      poly.on('mouseover', (e: L.LeafletMouseEvent) => {
-        hoverParcel = f
-        hoverParcelPos = { x: e.originalEvent.clientX + 14, y: e.originalEvent.clientY + 14 }
-      })
-      poly.on('mousemove', (e: L.LeafletMouseEvent) => {
-        if (hoverParcel?.id === f.id) {
+    for (const f of overlayFields) {
+      const st = cropStyleFor(f.cropKey)
+      for (const ring of f.rings) {
+        const poly = L.polygon(ring, {
+          color: st.stroke,
+          weight: 2,
+          fillColor: st.stroke,
+          fillOpacity: 0.38,
+        }).addTo(demoFieldsLayer)
+        poly.bindTooltip(
+          `<div class="fv-lp-title">${f.name}</div><div class="fv-lp-sub">${f.cropType} · ${f.sizeHa.toFixed(1)} ha</div>`,
+          {
+            permanent: true,
+            direction: 'center',
+            className: 'fv-lp-tt',
+          },
+        )
+        poly.on('mouseover', (e: L.LeafletMouseEvent) => {
+          hoverParcel = f
           hoverParcelPos = { x: e.originalEvent.clientX + 14, y: e.originalEvent.clientY + 14 }
-        }
-      })
-      poly.on('mouseout', () => {
-        if (hoverParcel?.id === f.id) hoverParcel = null
-      })
+        })
+        poly.on('mousemove', (e: L.LeafletMouseEvent) => {
+          if (hoverParcel?.id === f.id) {
+            hoverParcelPos = { x: e.originalEvent.clientX + 14, y: e.originalEvent.clientY + 14 }
+          }
+        })
+        poly.on('mouseout', () => {
+          if (hoverParcel?.id === f.id) hoverParcel = null
+        })
+      }
+    }
+  }
+
+  async function loadOverlayFields(): Promise<void> {
+    try {
+      const list = await listFields()
+      const next: OverlayField[] = []
+      for (const f of list) {
+        const o = summaryToOverlay(f)
+        if (o) next.push(o)
+      }
+      overlayFields = next
+      paintFieldOverlays()
+    } catch {
+      overlayFields = []
     }
   }
 
@@ -154,11 +219,15 @@
     else map.zoomOut()
   }
 
-  function demoFieldsBounds(): L.LatLngBounds {
-    let b = L.latLngBounds(DEMO_FIELDS[0]!.ringLatLng[0], DEMO_FIELDS[0]!.ringLatLng[0])
-    for (const f of DEMO_FIELDS) {
-      for (const p of f.ringLatLng) {
-        b = b.extend(p)
+  function overlayFieldsBounds(): L.LatLngBounds {
+    if (overlayFields.length === 0) {
+      return L.latLngBounds(ISTVANHAZA, ISTVANHAZA)
+    }
+    const first = overlayFields[0]!.rings[0]?.[0] ?? ISTVANHAZA
+    let b = L.latLngBounds(first, first)
+    for (const f of overlayFields) {
+      for (const ring of f.rings) {
+        for (const p of ring) b = b.extend(p)
       }
     }
     return b
@@ -173,6 +242,13 @@
 
   /** Import mód: kiválasztott képek — OCR csak a „Tábla kiolvasása” gombra */
   let pendingImportImages = $state<{ file: File; url: string }[]>([])
+  let extractedMeta = $state<DocumentExtractMeta | null>(null)
+  let extractInfo = $state<string | null>(null)
+  let dragHover = $state(false)
+  let editingRow = $state<{ blockId: string; rowIndex: number } | null>(null)
+  let saveMessageTimer: ReturnType<typeof setTimeout> | undefined
+
+  const MAX_IMPORT_IMAGES = 5
 
   function revokePendingImportUrls(): void {
     for (const x of pendingImportImages) {
@@ -187,6 +263,53 @@
   function clearPendingImportImages(): void {
     revokePendingImportUrls()
     pendingImportImages = []
+  }
+
+  function clearExtractedMeta(): void {
+    extractedMeta = null
+    extractInfo = null
+  }
+
+  function isEditingRow(blockId: string, rowIndex: number): boolean {
+    return (
+      editingRow !== null &&
+      editingRow.blockId === blockId &&
+      editingRow.rowIndex === rowIndex
+    )
+  }
+
+  function startEditRow(blockId: string, rowIndex: number): void {
+    editingRow = { blockId, rowIndex }
+  }
+
+  function stopEditRow(): void {
+    editingRow = null
+  }
+
+  function metaEntries(m: DocumentExtractMeta | null): { key: string; label: string; value: string }[] {
+    if (!m) return []
+    const map: Array<[keyof DocumentExtractMeta, string]> = [
+      ['cadastralNo', 'Nr. cadastral'],
+      ['landBookNo', 'Carte Funciară'],
+      ['locality', 'Helység'],
+      ['surfaceMp', 'Suprafața'],
+      ['category', 'Kategória'],
+      ['intravilan', 'Intravilan'],
+      ['tarla', 'Tarla'],
+      ['parcel', 'Parcelă'],
+      ['topo', 'Nr. topo'],
+      ['owner', 'Megjegyzések'],
+    ]
+    const out: { key: string; label: string; value: string }[] = []
+    for (const [k, label] of map) {
+      const v = m[k]
+      if (v !== null && v !== undefined && String(v).trim() !== '') {
+        let value = String(v)
+        if (k === 'surfaceMp') value = `${value} m²`
+        out.push({ key: k, label, value })
+      }
+    }
+    return out
   }
 
   function beginOcrSession(): void {
@@ -367,11 +490,44 @@
     saveBusy = true
     try {
       const src = coordSubMode === 'raw' ? coordText : undefined
-      const entry = await saveField({ rings: cr.rings, name: fieldSaveName || 'Föld', sourceText: src })
+      const name = fieldSaveName || 'Föld'
+      const metaForStorage = extractedMeta
+      const entry = await saveField({
+        rings: cr.rings,
+        name,
+        sourceText: src,
+        metadata: metaForStorage ?? undefined,
+      })
       setActiveMapFieldId(entry.id)
       clearMapSessionClearedMark()
-      saveMessage = 'Elmentve. A „Mentések” fülön megtalálod.'
-      fieldSaveName = ''
+      let promotedTo: string | null = null
+      if (saveAlsoAsField) {
+        try {
+          const created = await createField({
+            name,
+            cropKey: 'wheat',
+            cropType: CROP_STYLE.wheat.label,
+            geometryInputId: entry.id,
+          })
+          promotedTo = created.id
+          await loadOverlayFields()
+        } catch (e) {
+          saveMessage = `Geometria mentve, de a területfelvétel sikertelen: ${(e as Error).message}`
+          return
+        }
+      }
+      const successText = promotedTo
+        ? 'Geometria + terület elmentve.'
+        : 'Elmentve.'
+      // Clear the form after a successful save so the user can immediately
+      // add the next entry. clearParcel resets parcelBlocks, coordText, images,
+      // extractedMeta and refits the map.
+      clearParcel()
+      saveMessage = successText
+      clearTimeout(saveMessageTimer)
+      saveMessageTimer = setTimeout(() => {
+        saveMessage = null
+      }, 3500)
     } catch (e) {
       error = (e as Error).message
     } finally {
@@ -451,10 +607,12 @@
       },
     ]
     clearPendingImportImages()
+    clearExtractedMeta()
+    editingRow = null
     parcelLayer?.clearLayers()
     if (map) {
-      const b = demoFieldsBounds()
-      if (b.isValid()) map.fitBounds(b.pad(0.11))
+      const b = overlayFieldsBounds()
+      if (b.isValid() && overlayFields.length > 0) map.fitBounds(b.pad(0.11))
       else map.setView(ISTVANHAZA, VILLAGE_ZOOM)
     }
   }
@@ -600,14 +758,18 @@
     const files = pendingImportImages.map((x) => x.file)
     beginOcrSession()
     error = null
+    extractInfo = null
     try {
-      const { rows, combinedLineText } = await extractSegmentRowsFromImageFiles(files)
+      const { rows, meta, combinedLineText } = await extractSegmentRowsFromImageFiles(files)
+      if (meta) extractedMeta = meta
       if (rows && rows.length > 0) {
         coordText = rowsToLineText(rows)
         parcelBlocks = [
           { id: newParcelId(), rows: rows.map((r) => ({ ...r })), photoDataUrls: [null, null] },
         ]
         coordSubMode = 'table'
+        editingRow = null
+        extractInfo = `${rows.length} szegmens beolvasva ${files.length} képből.`
         clearPendingImportImages()
         return
       }
@@ -634,9 +796,7 @@
     return /\.(txt|csv|coord)$/i.test(n)
   }
 
-  function onFilePick(ev: Event): void {
-    const input = ev.currentTarget as HTMLInputElement
-    const list = input.files ? Array.from(input.files) : []
+  function ingestPickedFiles(list: File[]): void {
     if (list.length === 0) return
 
     const texts = list.filter(isTextImportFile)
@@ -645,17 +805,14 @@
 
     if (other.length > 0) {
       error = 'Csak kép (JPEG, PNG, …) vagy szöveges (.txt / .csv) fájl választható.'
-      input.value = ''
       return
     }
     if (texts.length > 0 && images.length > 0) {
       error = 'Ne keverj szöveges fájlt és képet egy választásban — előbb az egyik, majd külön a másik.'
-      input.value = ''
       return
     }
     if (texts.length > 1) {
       error = 'Egyszerre csak egy szöveges fájl tölthető fel.'
-      input.value = ''
       return
     }
 
@@ -671,7 +828,6 @@
         error = 'A fájl nem olvasható.'
       }
       reader.readAsText(file, 'UTF-8')
-      input.value = ''
       return
     }
 
@@ -679,18 +835,54 @@
     for (const f of images) {
       if (f.size > maxBytes) {
         error = 'Minden kép legfeljebb 12 MB lehet (OCR).'
-        input.value = ''
         return
       }
     }
 
-    error = null
-    revokePendingImportUrls()
-    pendingImportImages = images.map((file) => ({
-      file,
-      url: URL.createObjectURL(file),
-    }))
+    const room = MAX_IMPORT_IMAGES - pendingImportImages.length
+    let toAdd = images
+    let capped = false
+    if (toAdd.length > room) {
+      toAdd = toAdd.slice(0, Math.max(0, room))
+      capped = true
+    }
+    if (toAdd.length === 0) {
+      error = `Legfeljebb ${MAX_IMPORT_IMAGES} oldal tölthető fel egy földhöz.`
+      return
+    }
+    error = capped ? `Legfeljebb ${MAX_IMPORT_IMAGES} oldal — a többit kihagytuk.` : null
+
+    pendingImportImages = [
+      ...pendingImportImages,
+      ...toAdd.map((file) => ({ file, url: URL.createObjectURL(file) })),
+    ]
+  }
+
+  function onFilePick(ev: Event): void {
+    const input = ev.currentTarget as HTMLInputElement
+    const list = input.files ? Array.from(input.files) : []
+    ingestPickedFiles(list)
     input.value = ''
+  }
+
+  function onDropZone(ev: DragEvent): void {
+    ev.preventDefault()
+    dragHover = false
+    const list = ev.dataTransfer?.files ? Array.from(ev.dataTransfer.files) : []
+    ingestPickedFiles(list)
+  }
+
+  function removePendingImage(index: number): void {
+    const next = [...pendingImportImages]
+    const [removed] = next.splice(index, 1)
+    if (removed) {
+      try {
+        URL.revokeObjectURL(removed.url)
+      } catch {
+        /* ignore */
+      }
+    }
+    pendingImportImages = next
   }
 
   function selectAddMethod(mode: 'coords' | 'file' | 'draw'): void {
@@ -861,11 +1053,13 @@
       parcelLayer = L.layerGroup().addTo(map)
       drawOverlayGroup = L.layerGroup().addTo(map)
 
-      paintDemoParcels()
-      const db = demoFieldsBounds()
-      if (db.isValid()) {
-        map.fitBounds(db.pad(0.11))
-      }
+      void (async () => {
+        await loadOverlayFields()
+        const db = overlayFieldsBounds()
+        if (db.isValid() && overlayFields.length > 0) {
+          map?.fitBounds(db.pad(0.11))
+        }
+      })()
 
       map.on('mousemove', (e) => {
         cursorLabel = `${e.latlng.lat.toFixed(5)}°, ${e.latlng.lng.toFixed(5)}°`
@@ -942,103 +1136,131 @@
 
       <div class="map-form agri-form">
         <div class="input-mode" role="group" aria-label="Parcella megadásának módja">
-          <span class="input-mode-label">Háromféle módszer</span>
-          <div class="mode-toggle mode-toggle-soft">
+          <div class="ip-seg" role="tablist">
             <button
               type="button"
-              class="mode-btn"
-              class:active={inputMode === 'coords'}
-              aria-pressed={inputMode === 'coords'}
+              role="tab"
+              class="ip-seg-btn"
+              class:ip-seg-btn--on={inputMode === 'coords'}
+              aria-selected={inputMode === 'coords'}
               onclick={() => (inputMode = 'coords')}
             >
-              insert
+              <span class="ip-seg-ico" aria-hidden="true">⌨</span>
+              <span>Beírás</span>
             </button>
             <button
               type="button"
-              class="mode-btn"
-              class:active={inputMode === 'file'}
-              aria-pressed={inputMode === 'file'}
+              role="tab"
+              class="ip-seg-btn"
+              class:ip-seg-btn--on={inputMode === 'file'}
+              aria-selected={inputMode === 'file'}
               onclick={() => (inputMode = 'file')}
             >
-              import
+              <span class="ip-seg-ico" aria-hidden="true">📄</span>
+              <span>Carte funciară</span>
             </button>
             <button
               type="button"
-              class="mode-btn"
-              class:active={inputMode === 'draw'}
-              aria-pressed={inputMode === 'draw'}
+              role="tab"
+              class="ip-seg-btn"
+              class:ip-seg-btn--on={inputMode === 'draw'}
+              aria-selected={inputMode === 'draw'}
               onclick={() => (inputMode = 'draw')}
             >
-              draw
+              <span class="ip-seg-ico" aria-hidden="true">✎</span>
+              <span>Rajzolás</span>
             </button>
           </div>
         </div>
 
         {#if inputMode === 'file'}
-          <div class="file-panel file-panel-soft">
-            <p class="file-panel-hint">
-              <strong>Szöveg</strong> (.txt / .csv): egy fájl — azonnal betöltjük a táblát vagy nyers szöveget.
-              <strong>Kép</strong> (egy vagy több egyszerre): előnézet után nyomd meg a <strong>Tábla kiolvasása</strong>
-              gombot; a felismerés csak a <strong>Lungime segmente</strong> táblázat celláit veszi figyelembe (rajz,
-              fejléc, jogi szöveg nem).
-              {#if hasBackendForAi}
-                A szerver <strong>AI</strong> (Gemini / Ollama) próbálkozik először; ha nincs elérhető,
-                <strong>Tesseract</strong> (böngésző).
-              {:else}
-                <strong>Tesseract</strong> (böngésző).
-              {/if}
-              Több oldalas tábla: válaszd ki az összes releváns képet egy többszörös kijelöléssel (Ctrl/Cmd+katt).
-              A parcella kártyán külön feltöltheted az 1–2. lapot is (max. két hely).
-            </p>
-            {#if ocrBusy}
-              <p class="ocr-status" aria-live="polite">Kép feldolgozása (OCR)…</p>
-            {/if}
-            <label class="btn btn-upload">
-              <span class="btn-upload-icon" aria-hidden="true">📄</span>
-              Szöveg vagy kép(ek) kiválasztása
+          <div class="ip-upload-card">
+            <header class="ip-upload-head">
+              <h3 class="ip-upload-title">Carte Funciară lapok</h3>
+              <p class="ip-upload-sub">
+                Tölts fel max. {MAX_IMPORT_IMAGES} oldalt (JPG, PNG). A rendszer kinyeri a
+                <em>Lungime segmente</em> tábla pontjait, és összefűzi az oldalakat egy parcellává — az ismétlődő
+                sorokat automatikusan kiszűri. Aláírás, pecsét, rajz figyelmen kívül marad.
+              </p>
+            </header>
+
+            <label
+              class="ip-dropzone"
+              class:ip-dropzone--hover={dragHover}
+              class:ip-dropzone--full={pendingImportImages.length >= MAX_IMPORT_IMAGES}
+              ondragenter={(e) => { e.preventDefault(); dragHover = true }}
+              ondragover={(e) => { e.preventDefault(); dragHover = true }}
+              ondragleave={() => (dragHover = false)}
+              ondrop={onDropZone}
+            >
+              <span class="ip-dropzone-ico" aria-hidden="true">⤓</span>
+              <span class="ip-dropzone-title">Húzd ide az oldalakat, vagy kattints a tallózáshoz</span>
+              <span class="ip-dropzone-sub">{pendingImportImages.length} / {MAX_IMPORT_IMAGES} oldal</span>
               <input
                 type="file"
                 accept=".txt,.csv,.coord,text/plain,image/*,application/octet-stream"
-                class="file-hidden"
+                class="ip-dropzone-input"
                 multiple
                 onchange={onFilePick}
               />
             </label>
 
             {#if pendingImportImages.length > 0}
-              <div class="pending-import-strip" role="region" aria-label="Kiválasztott okmányképek">
-                <p class="pending-import-label">
-                  {pendingImportImages.length} kép — sorrend: balról jobbra (ahogy az okmány követi egymást). Csak ezután
-                  fut a felismerés.
-                </p>
-                <div class="pending-import-thumbs">
-                  {#each pendingImportImages as item, ii (item.url)}
-                    <figure class="pending-import-fig">
-                      <img src={item.url} alt="{ii + 1}. kép előnézet" class="pending-import-img" />
-                      <figcaption class="pending-import-cap">{ii + 1}. • {item.file.name}</figcaption>
-                    </figure>
-                  {/each}
-                </div>
-                <div class="pending-import-actions">
-                  <button
-                    type="button"
-                    class="btn btn-primary-agri"
-                    disabled={ocrBusy}
-                    onclick={() => void runPendingImportRead()}
-                  >
-                    Tábla kiolvasása (ellenőrzéshez)
-                  </button>
-                  <button type="button" class="btn btn-soft" disabled={ocrBusy} onclick={() => clearPendingImportImages()}>
-                    Képek törlése
-                  </button>
-                </div>
+              <div class="ip-thumbs" role="region" aria-label="Kiválasztott oldalak">
+                {#each pendingImportImages as item, ii (item.url)}
+                  <figure class="ip-thumb">
+                    <img src={item.url} alt="{ii + 1}. oldal előnézete" class="ip-thumb-img" />
+                    <figcaption class="ip-thumb-cap">
+                      <span class="ip-thumb-idx">{ii + 1}</span>
+                      <span class="ip-thumb-name" title={item.file.name}>{item.file.name}</span>
+                      <button
+                        type="button"
+                        class="ip-thumb-x"
+                        aria-label="Oldal eltávolítása"
+                        onclick={() => removePendingImage(ii)}
+                        disabled={ocrBusy}
+                      >×</button>
+                    </figcaption>
+                  </figure>
+                {/each}
               </div>
             {/if}
 
-            <p class="file-panel-after ocr-table-hint" role="status">
-              A felismert szegmensek a lenti táblázatban jelennek meg — javítsd ott, majd a térkép az adatok alapján
-              frissül.
+            <div class="ip-upload-actions">
+              <button
+                type="button"
+                class="btn btn-primary-agri"
+                disabled={ocrBusy || pendingImportImages.length === 0}
+                onclick={() => void runPendingImportRead()}
+              >
+                {#if ocrBusy}
+                  <span class="ip-spinner" aria-hidden="true"></span>
+                  OCR fut…
+                {:else}
+                  Tábla kiolvasása ({pendingImportImages.length} oldal)
+                {/if}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost-agri"
+                disabled={ocrBusy || pendingImportImages.length === 0}
+                onclick={() => clearPendingImportImages()}
+              >
+                Oldalak ürítése
+              </button>
+            </div>
+
+            <p class="ip-upload-foot">
+              {#if hasBackendForAi}
+                Felismerés: szerveroldali AI (Gemini / Ollama), majd Tesseract a böngészőben.
+              {:else}
+                Felismerés: Tesseract a böngészőben.
+              {/if}
             </p>
+
+            {#if extractInfo}
+              <p class="ip-info" role="status">{extractInfo}</p>
+            {/if}
           </div>
         {/if}
 
@@ -1081,122 +1303,96 @@
         {/if}
 
         {#if (inputMode === 'coords' && coordSubMode === 'table') || inputMode === 'file'}
+          {#if extractedMeta}
+            {@const entries = metaEntries(extractedMeta)}
+            {#if entries.length > 0}
+              <section class="ip-meta-card" aria-label="Telekkönyvi adatok">
+                <header class="ip-meta-head">
+                  <span class="ip-meta-eye">Telekkönyvi adatok</span>
+                  <button type="button" class="ip-meta-x" onclick={clearExtractedMeta} aria-label="Adatok elrejtése">×</button>
+                </header>
+                <dl class="ip-meta-dl">
+                  {#each entries as e (e.key)}
+                    <div>
+                      <dt>{e.label}</dt>
+                      <dd>{e.value}</dd>
+                    </div>
+                  {/each}
+                </dl>
+              </section>
+            {/if}
+          {/if}
+
           {#each parcelBlocks as block, bi (block.id)}
-            <section class="parcel-card">
-              <div class="parcel-card-head">
-                <h3 class="parcel-title">{bi + 1}. parcella</h3>
-                <div class="parcel-card-actions">
-                  {#if parcelBlocks.length > 1}
-                    <button type="button" class="btn-text" onclick={() => removeParcel(bi)}>Parcella eltávolítása</button>
-                  {/if}
-                </div>
-              </div>
+            <section class="ip-parcel">
+              <header class="ip-parcel-head">
+                <h3 class="ip-parcel-title">{bi + 1}. parcella</h3>
+                <span class="ip-parcel-meta">{block.rows.filter((r) => r.startE && r.endE).length} szegmens</span>
+                {#if parcelBlocks.length > 1}
+                  <button type="button" class="ip-parcel-del" onclick={() => removeParcel(bi)}>
+                    Parcella törlése
+                  </button>
+                {/if}
+              </header>
 
-              {#if inputMode === 'file'}
-                <div class="parcel-photo-row">
-                  <p class="parcel-photo-section-title">Okmányfotó (1–2 lap, több oldalas határhoz)</p>
-                  <div class="parcel-photo-slots">
-                    {#each [0, 1] as slot (slot)}
-                      <div class="parcel-photo-slot">
-                        <p class="parcel-photo-slot-label">{slot + 1}. lap</p>
-                        {#if block.photoDataUrls[slot]}
-                          <div class="parcel-photo-preview">
-                            <img
-                              src={block.photoDataUrls[slot]!}
-                              alt="Parcella {slot + 1}. lap"
-                              class="parcel-photo-thumb"
-                            />
-                            <div class="parcel-photo-actions">
-                              <label class="btn btn-soft parcel-photo-replace">
-                                Cseréje
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  class="file-hidden"
-                                  onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                class="btn-text"
-                                onclick={() => setParcelPhoto(bi, slot as 0 | 1, null)}>Eltávolítás</button
-                              >
-                            </div>
-                          </div>
-                        {:else}
-                          <label class="btn btn-soft parcel-photo-btn">
-                            <span class="parcel-photo-icon" aria-hidden="true">📷</span>
-                            Kép feltöltése
-                            <input
-                              type="file"
-                              accept="image/*"
-                              class="file-hidden"
-                              onchange={(e) => onParcelPhotoPick(bi, slot as 0 | 1, e)}
-                            />
-                          </label>
-                        {/if}
-                      </div>
-                    {/each}
-                  </div>
-                  <p class="parcel-photo-hint">
-                    A térképen a poligonre kattintva megjelenik a bélyegkép. A feltöltés után az OCR a lenti táblát
-                    kitölti; ha a számok félreolvasottak, javítsd itt.
-                  </p>
-                  {#if ocrBusy}
-                    <p class="ocr-status parcel-ocr-status" aria-live="polite">Okmány képfelismerés (OCR)…</p>
-                  {/if}
-                </div>
-              {/if}
-
-              <div class="table-scroll">
-                <table class="segment-table">
+              <div class="ip-table-wrap">
+                <table class="ip-seg-table">
                   <thead>
                     <tr>
-                      <th>Punct început</th>
-                      <th colspan="2">X / Y (kezdő)</th>
-                      <th>Punct sfârșit</th>
-                      <th colspan="2">X / Y (vég)</th>
-                      <th class="th-len">Lungime (m)</th>
-                      <th class="th-actions"></th>
-                    </tr>
-                    <tr class="subhead">
-                      <th></th>
-                      <th>E (X)</th>
-                      <th>N (Y)</th>
-                      <th></th>
-                      <th>E (X)</th>
-                      <th>N (Y)</th>
-                      <th></th>
-                      <th></th>
+                      <th class="ip-th-num">#</th>
+                      <th class="ip-th-coord">Kezdőpont E</th>
+                      <th class="ip-th-coord">Kezdőpont N</th>
+                      <th class="ip-th-coord">Végpont E</th>
+                      <th class="ip-th-coord">Végpont N</th>
+                      <th class="ip-th-len">Hossz</th>
+                      <th class="ip-th-act"></th>
                     </tr>
                   </thead>
                   <tbody>
                     {#each block.rows as row, ri (`${block.id}-${ri}`)}
-                      <tr>
-                        <td>
-                          <input class="cell-in" type="text" bind:value={row.punctInceput} placeholder="1" />
+                      {@const editing = isEditingRow(block.id, ri)}
+                      <tr class:ip-tr--editing={editing}>
+                        <td class="ip-td-num">
+                          {#if editing}
+                            <input class="cell-in ip-in-num" type="text" bind:value={row.punctInceput} placeholder="1" />
+                          {:else}
+                            <span class="ip-num">{row.punctInceput || ri + 1}</span>
+                          {/if}
                         </td>
-                        <td>
-                          <input class="cell-in mono" type="text" bind:value={row.startE} placeholder="431.532,226" />
+                        {#if editing}
+                          <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.startE} placeholder="431.548,951" /></td>
+                          <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.startN} placeholder="544.692,074" /></td>
+                          <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.endE} placeholder="431.686,918" /></td>
+                          <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.endN} placeholder="544.556,046" /></td>
+                        {:else}
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
+                            {row.startE ? formatStereoEuropean(row.startE) : '—'}
+                          </td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
+                            {row.startN ? formatStereoEuropean(row.startN) : '—'}
+                          </td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
+                            {row.endE ? formatStereoEuropean(row.endE) : '—'}
+                          </td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
+                            {row.endN ? formatStereoEuropean(row.endN) : '—'}
+                          </td>
+                        {/if}
+                        <td class="ip-td-len mono">
+                          {#if rowLengthLabel(row) === '—'}
+                            —
+                          {:else}
+                            {formatLengthEuropean(Number.parseFloat(rowLengthLabel(row)))}
+                          {/if}
                         </td>
-                        <td>
-                          <input class="cell-in mono" type="text" bind:value={row.startN} placeholder="544.683,127" />
-                        </td>
-                        <td>
-                          <input class="cell-in" type="text" bind:value={row.punctSfarsit} placeholder="2" />
-                        </td>
-                        <td>
-                          <input class="cell-in mono" type="text" bind:value={row.endE} placeholder="431.669,45" />
-                        </td>
-                        <td>
-                          <input class="cell-in mono" type="text" bind:value={row.endN} placeholder="544.547,832" />
-                        </td>
-                        <td class="td-len mono">{rowLengthLabel(row)}</td>
-                        <td class="td-row-actions">
+                        <td class="ip-td-act">
+                          {#if editing}
+                            <button type="button" class="ip-row-btn ip-row-btn--ok" title="Kész" onclick={stopEditRow}>✓</button>
+                          {:else}
+                            <button type="button" class="ip-row-btn" title="Szerkesztés" onclick={() => startEditRow(block.id, ri)}>✎</button>
+                          {/if}
                           {#if block.rows.length > 1}
-                            <button type="button" class="btn-icon" title="Sor törlése" onclick={() => removeRow(bi, ri)}
-                              >×</button
-                            >
+                            <button type="button" class="ip-row-btn ip-row-btn--del" title="Sor törlése" onclick={() => removeRow(bi, ri)}>×</button>
                           {/if}
                         </td>
                       </tr>
@@ -1205,8 +1401,11 @@
                 </table>
               </div>
 
-              <div class="parcel-toolbar">
+              <div class="ip-parcel-toolbar">
                 <button type="button" class="btn btn-soft" onclick={() => addRow(bi)}>+ Új szegmens sor</button>
+                {#if editingRow && editingRow.blockId === block.id}
+                  <button type="button" class="btn btn-ghost-agri" onclick={stopEditRow}>Szerkesztés vége</button>
+                {/if}
               </div>
             </section>
           {/each}
@@ -1259,8 +1458,12 @@
               {saveBusy ? 'Mentés…' : 'Mentés'}
             </button>
           </div>
+          <label class="save-also-row">
+            <input type="checkbox" bind:checked={saveAlsoAsField} />
+            Területként is rögzítem (megjelenik a Területek listában)
+          </label>
           {#if saveMessage}
-            <p class="save-ok" role="status">{saveMessage} <a href="/saved">Mentések megnyitása</a></p>
+            <p class="save-ok" role="status">{saveMessage} <a href="/saved">Elmentett földek</a></p>
           {/if}
         </div>
 
@@ -1358,22 +1561,27 @@
     {#if fieldListOpen}
       <aside class="map-field-drawer" aria-label="Terület lista">
         <div class="map-fd-head">
-          <h2 class="map-fd-title">Területek ({DEMO_FIELDS.length})</h2>
+          <h2 class="map-fd-title">Területek ({overlayFields.length})</h2>
           <button type="button" class="map-fd-x" onclick={() => (fieldListOpen = false)} aria-label="Panel bezárása"
             >×</button
           >
         </div>
         <div class="map-fd-list">
-          {#each DEMO_FIELDS as f (f.id)}
+          {#if overlayFields.length === 0}
+            <p class="map-fd-empty">
+              Még nincs geometriával rögzített terület. <a href="/fields">Vegyél fel egyet</a>, vagy rajzolj a térképre.
+            </p>
+          {/if}
+          {#each overlayFields as f (f.id)}
             <a class="map-fd-card" href="/fields/{f.id}" data-sveltekit-preload-data="hover">
               <span
                 class="map-fd-thumb"
-                style="background:{CROP_STYLE[f.cropKey].stroke}33;border-color:{CROP_STYLE[f.cropKey].stroke}"
+                style="background:{cropStyleFor(f.cropKey).stroke}33;border-color:{cropStyleFor(f.cropKey).stroke}"
               ></span>
               <div>
-                <p class="map-fd-id">{f.id}</p>
+                <p class="map-fd-id">{f.name}</p>
                 <p class="map-fd-crop">{f.cropType}</p>
-                <p class="map-fd-ha">{f.sizeHa} ha</p>
+                <p class="map-fd-ha">{f.sizeHa.toFixed(1)} ha</p>
               </div>
             </a>
           {/each}
@@ -1430,14 +1638,16 @@
         style="left:{hoverParcelPos.x}px;top:{hoverParcelPos.y}px"
         role="tooltip"
       >
-        <p class="map-hc-title">{hoverParcel.id} · {hoverParcel.cropType}</p>
-        <p class="map-hc-sub">{hoverParcel.sizeHa} ha · {hoverParcel.status}</p>
-        <p class="map-hc-meta">Aratás: {hoverParcel.harvestWindow}</p>
-        <p class="map-hc-farm">{hoverParcel.farmName}</p>
+        <p class="map-hc-title">{hoverParcel.name} · {hoverParcel.cropType}</p>
+        <p class="map-hc-sub">{hoverParcel.sizeHa.toFixed(1)} ha · {hoverParcel.status}</p>
+        {#if hoverParcel.harvestWindow}
+          <p class="map-hc-meta">Aratás: {hoverParcel.harvestWindow}</p>
+        {/if}
+        {#if hoverParcel.farmName}
+          <p class="map-hc-farm">{hoverParcel.farmName}</p>
+        {/if}
         <div class="map-hc-actions">
           <a class="map-hc-a map-hc-a--pri" href="/fields/{hoverParcel.id}">Részletek</a>
-          <button type="button" class="map-hc-a">Művelet</button>
-          <button type="button" class="map-hc-a">Időjárás</button>
         </div>
       </div>
     {/if}
@@ -3007,5 +3217,560 @@
     .map-legend {
       display: none;
     }
+  }
+
+  .save-also-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.55rem;
+    font-size: 0.82rem;
+    color: var(--text, #4a5568);
+    cursor: pointer;
+  }
+
+  .map-fd-empty {
+    margin: 0;
+    padding: 0.85rem;
+    text-align: center;
+    font-size: 0.82rem;
+    color: var(--text, #4a5568);
+    background: rgba(0, 0, 0, 0.04);
+    border-radius: 8px;
+  }
+
+  .map-fd-empty a {
+    color: #38a169;
+    font-weight: 700;
+  }
+
+  /* ===== Add Land Area panel — refreshed UI ===== */
+
+  /* Mode tabs (coords / file / draw) — segmented pill matching .op-seg */
+  .ip-seg {
+    display: inline-flex;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--nav-bg, #fff);
+    margin-bottom: 0.85rem;
+  }
+
+  .ip-seg-btn {
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.5rem 0.95rem;
+    border: none;
+    background: transparent;
+    color: var(--text, #4a5568);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .ip-seg-btn + .ip-seg-btn {
+    border-left: 1px solid var(--border, #e2e8f0);
+  }
+
+  .ip-seg-btn:hover {
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 65%, transparent);
+  }
+
+  .ip-seg-btn--on {
+    background: var(--accent, #3d6b47);
+    color: #fff;
+  }
+
+  .ip-seg-btn--on:hover {
+    background: var(--accent-hover, #2d5236);
+    color: #fff;
+  }
+
+  .ip-seg-ico {
+    font-size: 0.95rem;
+    line-height: 1;
+  }
+
+  /* Upload card */
+  .ip-upload-card {
+    background: var(--nav-bg, #fff);
+    border: 1px solid var(--border, #dcd4c8);
+    border-radius: 14px;
+    padding: 1.1rem 1.15rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+
+  .ip-upload-head {
+    margin-bottom: 0.85rem;
+  }
+
+  .ip-upload-title {
+    margin: 0 0 0.3rem;
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: var(--text-h, #2c2824);
+  }
+
+  .ip-upload-sub {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text, #4a5568);
+    line-height: 1.5;
+  }
+
+  .ip-upload-sub em {
+    font-style: italic;
+    color: var(--accent, #3d6b47);
+  }
+
+  .ip-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 1.5rem 1rem;
+    border: 2px dashed color-mix(in srgb, var(--accent, #3d6b47) 35%, var(--border, #dcd4c8));
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 35%, var(--nav-bg, #fff));
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+    text-align: center;
+    color: var(--text, #4a5568);
+  }
+
+  .ip-dropzone:hover,
+  .ip-dropzone--hover {
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 65%, var(--nav-bg, #fff));
+    border-color: var(--accent, #3d6b47);
+  }
+
+  .ip-dropzone--full {
+    cursor: not-allowed;
+    opacity: 0.7;
+  }
+
+  .ip-dropzone-ico {
+    font-size: 2rem;
+    line-height: 1;
+    color: var(--accent, #3d6b47);
+  }
+
+  .ip-dropzone-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--text-h, #2c2824);
+  }
+
+  .ip-dropzone-sub {
+    font-size: 0.78rem;
+    color: var(--text, #4a5568);
+  }
+
+  .ip-dropzone-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .ip-thumbs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 0.55rem;
+    margin-top: 0.85rem;
+  }
+
+  .ip-thumb {
+    margin: 0;
+    background: #fff;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+
+  .ip-thumb-img {
+    width: 100%;
+    height: 96px;
+    object-fit: cover;
+    background: #f7fafc;
+  }
+
+  .ip-thumb-cap {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.72rem;
+    color: var(--text, #4a5568);
+    background: var(--nav-bg, #fff);
+    border-top: 1px solid var(--border, #e2e8f0);
+  }
+
+  .ip-thumb-idx {
+    flex-shrink: 0;
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: 999px;
+    background: var(--accent-soft, #e8f0e4);
+    color: var(--accent, #3d6b47);
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.65rem;
+  }
+
+  .ip-thumb-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ip-thumb-x {
+    flex-shrink: 0;
+    width: 1.4rem;
+    height: 1.4rem;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text, #4a5568);
+    cursor: pointer;
+    line-height: 1;
+    font-size: 0.95rem;
+  }
+
+  .ip-thumb-x:hover:not(:disabled) {
+    border-color: #c53030;
+    color: #c53030;
+  }
+
+  .ip-thumb-x:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .ip-upload-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 0.85rem;
+  }
+
+  .ip-upload-foot {
+    margin: 0.65rem 0 0;
+    font-size: 0.72rem;
+    color: color-mix(in srgb, var(--text, #4a5568) 70%, transparent);
+  }
+
+  .ip-info {
+    margin: 0.55rem 0 0;
+    padding: 0.55rem 0.7rem;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 70%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent, #3d6b47) 30%, var(--border, #dcd4c8));
+    color: var(--text-h, #2c2824);
+    font-size: 0.85rem;
+  }
+
+  .ip-spinner {
+    display: inline-block;
+    width: 0.85rem;
+    height: 0.85rem;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: ip-spin 0.7s linear infinite;
+    vertical-align: -0.15rem;
+    margin-right: 0.35rem;
+  }
+
+  @keyframes ip-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* Meta card */
+  .ip-meta-card {
+    margin-bottom: 0.85rem;
+    background: var(--nav-bg, #fff);
+    border: 1px solid var(--border, #dcd4c8);
+    border-radius: 12px;
+    padding: 0.85rem 1rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+
+  .ip-meta-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+  }
+
+  .ip-meta-eye {
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent, #3d6b47);
+  }
+
+  .ip-meta-x {
+    width: 1.6rem;
+    height: 1.6rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text, #4a5568);
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+  }
+
+  .ip-meta-x:hover {
+    background: var(--code-bg, #ebe6dc);
+  }
+
+  .ip-meta-dl {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 0.5rem 1rem;
+  }
+
+  .ip-meta-dl > div {
+    min-width: 0;
+  }
+
+  .ip-meta-dl dt {
+    margin: 0 0 0.1rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: color-mix(in srgb, var(--text, #4a5568) 70%, transparent);
+  }
+
+  .ip-meta-dl dd {
+    margin: 0;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-h, #2c2824);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Parcel + segment table (read mode + per-row edit toggle) */
+  .ip-parcel {
+    background: var(--nav-bg, #fff);
+    border: 1px solid var(--border, #dcd4c8);
+    border-radius: 14px;
+    padding: 0.95rem 1rem 1rem;
+    margin-bottom: 0.85rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+
+  .ip-parcel-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.7rem;
+  }
+
+  .ip-parcel-title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--text-h, #2c2824);
+    flex-shrink: 0;
+  }
+
+  .ip-parcel-meta {
+    flex: 1;
+    font-size: 0.78rem;
+    color: color-mix(in srgb, var(--text, #4a5568) 75%, transparent);
+  }
+
+  .ip-parcel-del {
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid color-mix(in srgb, #c53030 40%, var(--border, #dcd4c8));
+    border-radius: 6px;
+    background: #fff;
+    color: #c53030;
+    cursor: pointer;
+  }
+
+  .ip-parcel-del:hover {
+    background: #fff5f5;
+  }
+
+  .ip-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .ip-seg-table {
+    width: 100%;
+    min-width: 640px;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+  }
+
+  .ip-seg-table th {
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 50%, var(--nav-bg, #fff));
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: color-mix(in srgb, var(--text, #4a5568) 80%, var(--accent, #3d6b47));
+    padding: 0.55rem 0.65rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    white-space: nowrap;
+  }
+
+  .ip-th-num {
+    width: 2.5rem;
+    text-align: center !important;
+  }
+
+  .ip-th-coord {
+    text-align: right !important;
+  }
+
+  .ip-th-len {
+    text-align: right !important;
+    width: 5.5rem;
+  }
+
+  .ip-th-act {
+    width: 5rem;
+  }
+
+  .ip-seg-table tbody tr:nth-child(even) td {
+    background: color-mix(in srgb, var(--bg, #f7f4ee) 50%, #fff);
+  }
+
+  .ip-seg-table tbody tr.ip-tr--editing td {
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 65%, #fff);
+  }
+
+  .ip-seg-table td {
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--border, #e2e8f0) 60%, transparent);
+    color: var(--text-h, #2c2824);
+    vertical-align: middle;
+  }
+
+  .ip-seg-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .ip-td-num {
+    text-align: center;
+  }
+
+  .ip-num {
+    display: inline-block;
+    min-width: 1.3rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: color-mix(in srgb, var(--text, #4a5568) 85%, var(--accent, #3d6b47));
+  }
+
+  .ip-td-coord {
+    text-align: right;
+    font-size: 0.85rem;
+    cursor: text;
+    transition: background 0.1s ease;
+    border-radius: 4px;
+  }
+
+  .ip-td-coord:hover {
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 65%, transparent) !important;
+    outline: 1px dashed color-mix(in srgb, var(--accent, #3d6b47) 50%, transparent);
+    outline-offset: -2px;
+  }
+
+  .ip-td-len {
+    text-align: right;
+    font-size: 0.82rem;
+    color: color-mix(in srgb, var(--text, #4a5568) 85%, transparent);
+  }
+
+  .ip-td-act {
+    white-space: nowrap;
+    text-align: right;
+  }
+
+  .ip-row-btn {
+    width: 1.7rem;
+    height: 1.7rem;
+    margin-left: 0.2rem;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text, #4a5568);
+    cursor: pointer;
+    font-size: 0.85rem;
+    line-height: 1;
+  }
+
+  .ip-row-btn:hover {
+    border-color: var(--accent, #3d6b47);
+    color: var(--accent, #3d6b47);
+  }
+
+  .ip-row-btn--ok {
+    background: var(--accent, #3d6b47);
+    color: #fff;
+    border-color: var(--accent, #3d6b47);
+  }
+
+  .ip-row-btn--ok:hover {
+    background: var(--accent-hover, #2d5236);
+    color: #fff;
+  }
+
+  .ip-row-btn--del:hover {
+    border-color: #c53030;
+    color: #c53030;
+  }
+
+  .ip-in-num,
+  .ip-in-coord {
+    width: 100%;
+    text-align: right;
+  }
+
+  .ip-in-num {
+    text-align: center;
+  }
+
+  .ip-parcel-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.7rem;
   }
 </style>

@@ -3,16 +3,44 @@ import {
   tryParseSegmentRowsFromText,
   type SegmentRowData,
 } from './segmentTable'
+import { parseStereoNumber } from './parseStereo70Text'
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)
   ?.replace(/\/$/, '')
   ?.trim()
+
+export type DocumentExtractMeta = {
+  cadastralNo?: string | null
+  landBookNo?: string | null
+  locality?: string | null
+  surfaceMp?: string | null
+  category?: string | null
+  intravilan?: string | null
+  parcel?: string | null
+  tarla?: string | null
+  topo?: string | null
+  owner?: string | null
+}
+
+const META_KEYS: Array<keyof DocumentExtractMeta> = [
+  'cadastralNo',
+  'landBookNo',
+  'locality',
+  'surfaceMp',
+  'category',
+  'intravilan',
+  'parcel',
+  'tarla',
+  'topo',
+  'owner',
+]
 
 export type DocumentExtractApiResponse = {
   ok: boolean
   method: 'gemini' | 'ollama' | 'none'
   text?: string
   rows?: SegmentRowData[]
+  meta?: DocumentExtractMeta | null
   message?: string
 }
 
@@ -63,6 +91,7 @@ export async function extractTextFromImageFilePreferAi(
 ): Promise<{
   text: string
   apiRows: SegmentRowData[] | null
+  meta: DocumentExtractMeta | null
   used: 'gemini' | 'ollama' | 'tesseract' | 'none'
 }> {
   if (API_BASE) {
@@ -71,6 +100,7 @@ export async function extractTextFromImageFilePreferAi(
       return {
         text: rowsToLineText(r.rows),
         apiRows: r.rows.map((x) => ({ ...x })),
+        meta: r.meta ?? null,
         used: r.method === 'ollama' ? 'ollama' : 'gemini',
       }
     }
@@ -80,6 +110,7 @@ export async function extractTextFromImageFilePreferAi(
         return {
           text: rowsToLineText(fromTable),
           apiRows: fromTable.map((x) => ({ ...x })),
+          meta: r.meta ?? null,
           used: r.method === 'ollama' ? 'ollama' : 'gemini',
         }
       }
@@ -92,10 +123,11 @@ export async function extractTextFromImageFilePreferAi(
     return {
       text: rowsToLineText(fromTess),
       apiRows: fromTess.map((x) => ({ ...x })),
+      meta: null,
       used: 'tesseract',
     }
   }
-  return { text: t, apiRows: null, used: t ? 'tesseract' : 'none' }
+  return { text: t, apiRows: null, meta: null, used: t ? 'tesseract' : 'none' }
 }
 
 /**
@@ -188,24 +220,92 @@ export async function extractTextFromDocumentSlots(
 
 export type ExtractMultiImagesResult = {
   rows: SegmentRowData[] | null
+  meta: DocumentExtractMeta | null
   combinedLineText: string
   used: 'gemini' | 'ollama' | 'tesseract' | 'mixed' | 'none'
 }
 
+/** Két meta-objektum összefűzése: első nem-null érték nyer mezőnként. */
+export function mergeMeta(
+  a: DocumentExtractMeta | null,
+  b: DocumentExtractMeta | null,
+): DocumentExtractMeta | null {
+  if (!a && !b) return null
+  const out: DocumentExtractMeta = {}
+  let any = false
+  for (const k of META_KEYS) {
+    const va = a?.[k]
+    const vb = b?.[k]
+    const v = (va !== null && va !== undefined && String(va).trim() !== '')
+      ? va
+      : (vb !== null && vb !== undefined && String(vb).trim() !== '')
+        ? vb
+        : null
+    if (v !== null && v !== undefined) {
+      out[k] = String(v)
+      any = true
+    }
+  }
+  return any ? out : null
+}
+
+const DEDUP_TOL_M = 0.001 // 1 mm
+
+function rowKey(r: SegmentRowData): string | null {
+  const e1 = parseStereoNumber(r.startE)
+  const n1 = parseStereoNumber(r.startN)
+  const e2 = parseStereoNumber(r.endE)
+  const n2 = parseStereoNumber(r.endN)
+  if (e1 === null || n1 === null || e2 === null || n2 === null) return null
+  // Quantize to mm to make near-equal floats compare equal as keys.
+  const q = (x: number) => Math.round(x / DEDUP_TOL_M)
+  return `${q(e1)}|${q(n1)}|${q(e2)}|${q(n2)}`
+}
+
+/**
+ * Több lapból érkező szegmens-listák egyesítése: a numerikus (E,N) tuple alapján
+ * azonos sorokat egyszer tartja meg. Az első előfordulás nyer (megőrzi az adott lap
+ * `punctInceput` / `punctSfarsit` címkéit).
+ */
+export function mergeAndDedupeRows(
+  rowsByImage: SegmentRowData[][],
+): SegmentRowData[] {
+  const seen = new Set<string>()
+  const out: SegmentRowData[] = []
+  for (const list of rowsByImage) {
+    for (const r of list) {
+      const key = rowKey(r)
+      if (key === null) {
+        // Unparseable row: keep it as-is so the user can fix; key it on the strings.
+        const fallback = `${r.startE}|${r.startN}|${r.endE}|${r.endN}`
+        if (seen.has(fallback)) continue
+        seen.add(fallback)
+        out.push({ ...r })
+        continue
+      }
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ ...r })
+    }
+  }
+  return out
+}
+
 /**
  * Több okmánykép sorrendben (pl. tördelt „Lungime segmente” tábla): képenként AI/OCR,
- * majd a szegmens-sorok összefűzése — csak a táblázat értékei, nem a rajz/szöveg.
+ * majd a szegmens-sorok deduplikált egyesítése — csak a táblázat értékei.
  */
 export async function extractSegmentRowsFromImageFiles(
   files: File[],
   signal?: AbortSignal,
 ): Promise<ExtractMultiImagesResult> {
   if (files.length === 0) {
-    return { rows: null, combinedLineText: '', used: 'none' }
+    return { rows: null, meta: null, combinedLineText: '', used: 'none' }
   }
 
-  const merged: SegmentRowData[] = []
+  const rowsByImage: SegmentRowData[][] = []
   const rawChunks: string[] = []
+  let mergedMeta: DocumentExtractMeta | null = null
   let anyGemini = false
   let anyOllama = false
   let anyTess = false
@@ -215,8 +315,10 @@ export async function extractSegmentRowsFromImageFiles(
     const r = await extractTextFromImageFilePreferAi(file, signal)
     const label = `[${i + 1}/${files.length}]`
 
+    if (r.meta) mergedMeta = mergeMeta(mergedMeta, r.meta)
+
     if (r.apiRows && r.apiRows.length > 0) {
-      merged.push(...r.apiRows.map((x) => ({ ...x })))
+      rowsByImage.push(r.apiRows.map((x) => ({ ...x })))
       if (r.used === 'ollama') anyOllama = true
       else if (r.used === 'gemini') anyGemini = true
       else if (r.used === 'tesseract') anyTess = true
@@ -227,7 +329,7 @@ export async function extractSegmentRowsFromImageFiles(
     if (trimmed) {
       const fromTable = tryParseSegmentRowsFromText(trimmed)
       if (fromTable && fromTable.length > 0) {
-        merged.push(...fromTable.map((x) => ({ ...x })))
+        rowsByImage.push(fromTable.map((x) => ({ ...x })))
         if (r.used === 'tesseract') anyTess = true
         continue
       }
@@ -236,13 +338,15 @@ export async function extractSegmentRowsFromImageFiles(
     if (r.used === 'tesseract' && trimmed) anyTess = true
   }
 
-  let rows: SegmentRowData[] | null =
-    merged.length > 0 ? merged : null
+  const merged = mergeAndDedupeRows(rowsByImage)
+  let rows: SegmentRowData[] | null = merged.length > 0 ? merged : null
 
   const joinedFallback = rawChunks.join('\n\n')
   if ((!rows || rows.length < 3) && joinedFallback) {
     const parsed = tryParseSegmentRowsFromText(joinedFallback)
-    if (parsed && parsed.length > 0) rows = parsed.map((x) => ({ ...x }))
+    if (parsed && parsed.length > 0) {
+      rows = mergeAndDedupeRows([rows ?? [], parsed])
+    }
   }
 
   const combinedLineText = rows?.length
@@ -257,5 +361,5 @@ export async function extractSegmentRowsFromImageFiles(
     else used = 'tesseract'
   }
 
-  return { rows, combinedLineText, used }
+  return { rows, meta: mergedMeta, combinedLineText, used }
 }

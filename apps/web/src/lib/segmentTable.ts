@@ -85,6 +85,39 @@ export function segmentLengthM(e1: number, n1: number, e2: number, n2: number): 
   return Math.hypot(e2 - e1, n2 - n1)
 }
 
+/**
+ * Stereo 70 koordináta megjelenítése román/európai formában (pont = ezres elválasztó,
+ * vessző = tizedes), pl. `431548.951` → `431.548,951`. Ha az érték nem értelmezhető,
+ * az eredeti string megy vissza, hogy a felhasználó tudja javítani.
+ */
+export function formatStereoEuropean(raw: string): string {
+  const v = parseStereoNumber(raw)
+  if (v === null) return raw
+  const sign = v < 0 ? '-' : ''
+  const abs = Math.abs(v)
+  const intPart = Math.floor(abs)
+  const fracPart = Math.round((abs - intPart) * 1000)
+  const intStr = intPart.toString()
+  // group thousands with period
+  const grouped = intStr.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  const fracStr = fracPart.toString().padStart(3, '0')
+  return `${sign}${grouped},${fracStr}`
+}
+
+/** Szegmens hosszának megjelenítése: `193.7` → `193,7 m`. */
+export function formatLengthEuropean(meters: number, decimals = 1): string {
+  if (!Number.isFinite(meters)) return '—'
+  const sign = meters < 0 ? '-' : ''
+  const abs = Math.abs(meters)
+  const factor = Math.pow(10, decimals)
+  const rounded = Math.round(abs * factor) / factor
+  const intPart = Math.floor(rounded)
+  const fracPart = Math.round((rounded - intPart) * factor)
+  const intStr = intPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  const fracStr = decimals > 0 ? `,${fracPart.toString().padStart(decimals, '0')}` : ''
+  return `${sign}${intStr}${fracStr} m`
+}
+
 export function createEmptySegmentRow(): SegmentRowData {
   return {
     punctInceput: '',

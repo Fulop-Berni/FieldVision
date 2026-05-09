@@ -122,9 +122,11 @@ export async function saveField(params: {
   rings: [number, number][][]
   name: string
   sourceText?: string
+  metadata?: Record<string, unknown>
 }): Promise<SavedFieldSummary> {
   const api = baseUrl()
   const name = params.name.trim() || 'Elmentett föld'
+  const mergedMeta: Record<string, unknown> = { ...(params.metadata ?? {}), name }
   if (api) {
     const r = await fetch(`${api}/field-geometry/stereo70`, {
       method: 'POST',
@@ -132,7 +134,7 @@ export async function saveField(params: {
       body: JSON.stringify({
         rings: params.rings,
         sourceText: params.sourceText ?? null,
-        metadata: { name },
+        metadata: mergedMeta,
       }),
     })
     if (!r.ok) {
