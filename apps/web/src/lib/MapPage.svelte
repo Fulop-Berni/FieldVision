@@ -14,6 +14,7 @@
   import type { SavedFieldSummary } from './fieldGeometryApi'
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
+  import './forms/formStyles.css'
   import iconUrl from 'leaflet/dist/images/marker-icon.png'
   import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png'
   import shadowUrl from 'leaflet/dist/images/marker-shadow.png'
@@ -35,9 +36,11 @@
     extractTextFromImageFilePreferAi,
     rowsToLineText,
     type DocumentExtractMeta,
+    type ExtractMultiImagesResult,
   } from './documentExtractApi'
   import { terminateOcrEngine } from './tesseractOcr'
   import { CROP_STYLE, type CropKey } from './demoData'
+  import { authStore } from './authStore.svelte'
   import { createField, listFields, type FieldSummary } from './fieldsApi'
 
   type OverlayField = {
@@ -99,6 +102,20 @@
   const ISTVANHAZA: [number, number] = [46.3926786, 24.1052410]
   const VILLAGE_ZOOM = 14
 
+  function defaultMapCenter(): [number, number] {
+    const u = authStore.user
+    if (
+      u &&
+      u.placeLat !== null &&
+      u.placeLng !== null &&
+      Number.isFinite(u.placeLat) &&
+      Number.isFinite(u.placeLng)
+    ) {
+      return [u.placeLat, u.placeLng]
+    }
+    return ISTVANHAZA
+  }
+
   const PLACEHOLDER = `# Több parcella: --- sorral válaszd el a blokkokat
 431532.226 544683.127
 431669.45 544547.832
@@ -139,9 +156,62 @@
   let ocrBusy = $state(false)
   let ocrInFlight = 0
   let fieldSaveName = $state('')
-  let saveAlsoAsField = $state(false)
   let saveBusy = $state(false)
   let saveMessage = $state<string | null>(null)
+
+  type WizardStep = 1 | 2 | 3
+  type WizardEntry = 'upload' | 'manual' | 'draw' | null
+  type WizardField = {
+    name: string
+    cropKey: CropKey
+    sizeHa: string
+    farmName: string
+    status: string
+  }
+  function emptyWizardField(): WizardField {
+    return { name: '', cropKey: 'wheat', sizeHa: '', farmName: '', status: 'Aktív' }
+  }
+  let wizardStep = $state<WizardStep>(1)
+  let wizardEntry = $state<WizardEntry>(null)
+  let wizardField = $state<WizardField>(emptyWizardField())
+
+  /** Loaded existing geometry path (/map/load/[id]) → bypass wizard. */
+  const isLoadedFlow = $derived(Boolean(loadFieldId))
+
+  /** Planar shoelace area in m² for a Stereo70 ring (E,N) → ha. */
+  function ringAreaHa(ring: [number, number][]): number {
+    if (ring.length < 3) return 0
+    let s = 0
+    for (let i = 0; i < ring.length - 1; i++) {
+      const [x1, y1] = ring[i]!
+      const [x2, y2] = ring[i + 1]!
+      s += x1 * y2 - x2 * y1
+    }
+    return Math.abs(s) / 2 / 10_000
+  }
+
+  function totalRingsAreaHa(): number {
+    const cr = collectRingsFromForm()
+    if (!cr.ok) return 0
+    let total = 0
+    for (const ring of cr.rings) total += ringAreaHa(ring)
+    return total
+  }
+
+  function totalSegmentCount(): number {
+    let total = 0
+    for (const block of parcelBlocks) {
+      for (const r of block.rows) {
+        if (r.startE && r.startN && r.endE && r.endN) total++
+      }
+    }
+    return total
+  }
+
+  const ringsValid = $derived.by(() => {
+    void parcelBlocks
+    return collectRingsFromForm().ok
+  })
 
   let mapChromeSatellite = $state(true)
   let fieldListOpen = $state(true)
@@ -243,8 +313,30 @@
   /** Import mód: kiválasztott képek — OCR csak a „Tábla kiolvasása” gombra */
   let pendingImportImages = $state<{ file: File; url: string }[]>([])
   let extractedMeta = $state<DocumentExtractMeta | null>(null)
-  let extractInfo = $state<string | null>(null)
+  type ExtractUsed = ExtractMultiImagesResult['used']
+  let extractResult = $state<{
+    rows: number
+    pages: number
+    method: ExtractUsed
+    dedup: number
+  } | null>(null)
+  let ocrProgress = $state<{ current: number; total: number } | null>(null)
   let dragHover = $state(false)
+
+  function methodLabel(u: ExtractUsed): string {
+    switch (u) {
+      case 'gemini':
+        return 'Gemini AI'
+      case 'ollama':
+        return 'Ollama AI'
+      case 'tesseract':
+        return 'Tesseract OCR'
+      case 'mixed':
+        return 'AI + Tesseract'
+      default:
+        return 'OCR'
+    }
+  }
   let editingRow = $state<{ blockId: string; rowIndex: number } | null>(null)
   let saveMessageTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -267,7 +359,7 @@
 
   function clearExtractedMeta(): void {
     extractedMeta = null
-    extractInfo = null
+    extractResult = null
   }
 
   function isEditingRow(blockId: string, rowIndex: number): boolean {
@@ -485,12 +577,29 @@
       error = cr.message
       return
     }
+
+    // For the wizard path we require name + crop. The legacy /map/load path
+    // skips the wizard and uses the older single-input save (fieldSaveName).
+    const useWizard = !isLoadedFlow
+    let name: string
+    let cropKey: CropKey
+    if (useWizard) {
+      name = wizardField.name.trim()
+      cropKey = wizardField.cropKey
+      if (!name) {
+        error = 'Adj nevet a területnek.'
+        return
+      }
+    } else {
+      name = fieldSaveName.trim() || 'Föld'
+      cropKey = 'wheat'
+    }
+
     error = null
     saveMessage = null
     saveBusy = true
     try {
       const src = coordSubMode === 'raw' ? coordText : undefined
-      const name = fieldSaveName || 'Föld'
       const metaForStorage = extractedMeta
       const entry = await saveField({
         rings: cr.rings,
@@ -500,30 +609,46 @@
       })
       setActiveMapFieldId(entry.id)
       clearMapSessionClearedMark()
-      let promotedTo: string | null = null
-      if (saveAlsoAsField) {
+
+      // For new entries (wizard) always create the corresponding Field record
+      // so the saved item appears in /fields (Területek). For the loaded path
+      // we keep the legacy behavior — no auto Field creation.
+      if (useWizard) {
         try {
-          const created = await createField({
+          const sizeHaInput = wizardField.sizeHa.trim()
+          const explicitSizeHa = sizeHaInput
+            ? Number.parseFloat(sizeHaInput.replace(',', '.'))
+            : null
+          const sizeHa =
+            explicitSizeHa !== null && Number.isFinite(explicitSizeHa)
+              ? explicitSizeHa
+              : Math.round(totalRingsAreaHa() * 100) / 100
+          await createField({
             name,
-            cropKey: 'wheat',
-            cropType: CROP_STYLE.wheat.label,
+            cropKey,
+            cropType: CROP_STYLE[cropKey].label,
+            sizeHa,
+            farmName: wizardField.farmName.trim() || undefined,
+            status: wizardField.status.trim() || undefined,
             geometryInputId: entry.id,
           })
-          promotedTo = created.id
           await loadOverlayFields()
         } catch (e) {
-          saveMessage = `Geometria mentve, de a területfelvétel sikertelen: ${(e as Error).message}`
+          error = `Geometria mentve, de a Terület felvétele nem sikerült: ${(e as Error).message}`
           return
         }
       }
-      const successText = promotedTo
-        ? 'Geometria + terület elmentve.'
-        : 'Elmentve.'
-      // Clear the form after a successful save so the user can immediately
-      // add the next entry. clearParcel resets parcelBlocks, coordText, images,
-      // extractedMeta and refits the map.
+
+      // Reset state and close the panel so the user immediately sees the new
+      // polygon on the map.
       clearParcel()
-      saveMessage = successText
+      wizardStep = 1
+      wizardEntry = null
+      wizardField = emptyWizardField()
+      showFormPanel = false
+      saveMessage = useWizard
+        ? 'Mentve a Területek közé.'
+        : 'Elmentve.'
       clearTimeout(saveMessageTimer)
       saveMessageTimer = setTimeout(() => {
         saveMessage = null
@@ -608,12 +733,14 @@
     ]
     clearPendingImportImages()
     clearExtractedMeta()
+    extractResult = null
+    ocrProgress = null
     editingRow = null
     parcelLayer?.clearLayers()
     if (map) {
       const b = overlayFieldsBounds()
       if (b.isValid() && overlayFields.length > 0) map.fitBounds(b.pad(0.11))
-      else map.setView(ISTVANHAZA, VILLAGE_ZOOM)
+      else map.setView(defaultMapCenter(), VILLAGE_ZOOM)
     }
   }
 
@@ -758,9 +885,13 @@
     const files = pendingImportImages.map((x) => x.file)
     beginOcrSession()
     error = null
-    extractInfo = null
+    extractResult = null
+    ocrProgress = { current: 0, total: files.length }
     try {
-      const { rows, meta, combinedLineText } = await extractSegmentRowsFromImageFiles(files)
+      const { rows, meta, combinedLineText, used, duplicatesDropped } =
+        await extractSegmentRowsFromImageFiles(files, undefined, (cur, tot) => {
+          ocrProgress = { current: cur, total: tot }
+        })
       if (meta) extractedMeta = meta
       if (rows && rows.length > 0) {
         coordText = rowsToLineText(rows)
@@ -769,21 +900,32 @@
         ]
         coordSubMode = 'table'
         editingRow = null
-        extractInfo = `${rows.length} szegmens beolvasva ${files.length} képből.`
+        extractResult = {
+          rows: rows.length,
+          pages: files.length,
+          method: used,
+          dedup: duplicatesDropped,
+        }
         clearPendingImportImages()
+        if (!isLoadedFlow) {
+          wizardEntry = 'upload'
+          wizardStep = 2
+        }
         return
       }
       const t = combinedLineText?.trim() ?? ''
       if (!t) {
         error =
-          'Nem sikerült a „Lungime segmente” táblát kiolvasni a képekről (a képen más szöveg és rajz is lehet — csak a táblázat kerül felismerésre). Próbálj élesebb képet, vagy tölts fel szöveges exportot.'
+          'Nem sikerült a „Lungime segmente” táblát kiolvasni a képekről (a képen más szöveg és rajz is lehet — csak a táblázat kerül felismerésre). Próbálj élesebb képet, vagy tölts fel szöveges exportot, vagy próbáld a kézi beírást alább.'
         return
       }
       applyFileContent(t)
       clearPendingImportImages()
     } catch {
-      error = 'Az OCR futtatása sikertelen — próbáld újra vagy használj szöveges fájlt.'
+      error =
+        'Az OCR futtatása sikertelen — próbáld újra, vagy használj szöveges fájlt, vagy próbáld a kézi beírást alább.'
     } finally {
+      ocrProgress = null
       endOcrSession()
     }
   }
@@ -965,6 +1107,10 @@
     cancelDraw()
     if (isMobile) mobileTab = 'fields'
     drawAll()
+    if (!isLoadedFlow) {
+      wizardEntry = 'draw'
+      wizardStep = 2
+    }
   }
 
   $effect(() => {
@@ -1030,7 +1176,11 @@
     mq.addEventListener('change', syncMobile)
 
     if (container) {
-      map = L.map(container, { zoomControl: false }).setView(ISTVANHAZA, VILLAGE_ZOOM)
+      const centerLatLng = defaultMapCenter()
+      map = L.map(container, { zoomControl: false }).setView(
+        centerLatLng,
+        VILLAGE_ZOOM,
+      )
       tileOsm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
         maxZoom: 19,
@@ -1045,9 +1195,11 @@
       )
       tileSat.addTo(map)
 
-      L.marker(ISTVANHAZA)
+      const homeLabel =
+        authStore.user?.placeLabel?.trim() || 'Istvánháza, Maros megye'
+      L.marker(centerLatLng)
         .addTo(map)
-        .bindPopup('<strong>Istvánháza</strong><br>Maros megye (Mureș)')
+        .bindPopup(`<strong>${homeLabel}</strong>`)
 
       demoFieldsLayer = L.layerGroup().addTo(map)
       parcelLayer = L.layerGroup().addTo(map)
@@ -1135,174 +1287,8 @@
       </header>
 
       <div class="map-form agri-form">
-        <div class="input-mode" role="group" aria-label="Parcella megadásának módja">
-          <div class="ip-seg" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              class="ip-seg-btn"
-              class:ip-seg-btn--on={inputMode === 'coords'}
-              aria-selected={inputMode === 'coords'}
-              onclick={() => (inputMode = 'coords')}
-            >
-              <span class="ip-seg-ico" aria-hidden="true">⌨</span>
-              <span>Beírás</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="ip-seg-btn"
-              class:ip-seg-btn--on={inputMode === 'file'}
-              aria-selected={inputMode === 'file'}
-              onclick={() => (inputMode = 'file')}
-            >
-              <span class="ip-seg-ico" aria-hidden="true">📄</span>
-              <span>Carte funciară</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="ip-seg-btn"
-              class:ip-seg-btn--on={inputMode === 'draw'}
-              aria-selected={inputMode === 'draw'}
-              onclick={() => (inputMode = 'draw')}
-            >
-              <span class="ip-seg-ico" aria-hidden="true">✎</span>
-              <span>Rajzolás</span>
-            </button>
-          </div>
-        </div>
-
-        {#if inputMode === 'file'}
-          <div class="ip-upload-card">
-            <header class="ip-upload-head">
-              <h3 class="ip-upload-title">Carte Funciară lapok</h3>
-              <p class="ip-upload-sub">
-                Tölts fel max. {MAX_IMPORT_IMAGES} oldalt (JPG, PNG). A rendszer kinyeri a
-                <em>Lungime segmente</em> tábla pontjait, és összefűzi az oldalakat egy parcellává — az ismétlődő
-                sorokat automatikusan kiszűri. Aláírás, pecsét, rajz figyelmen kívül marad.
-              </p>
-            </header>
-
-            <label
-              class="ip-dropzone"
-              class:ip-dropzone--hover={dragHover}
-              class:ip-dropzone--full={pendingImportImages.length >= MAX_IMPORT_IMAGES}
-              ondragenter={(e) => { e.preventDefault(); dragHover = true }}
-              ondragover={(e) => { e.preventDefault(); dragHover = true }}
-              ondragleave={() => (dragHover = false)}
-              ondrop={onDropZone}
-            >
-              <span class="ip-dropzone-ico" aria-hidden="true">⤓</span>
-              <span class="ip-dropzone-title">Húzd ide az oldalakat, vagy kattints a tallózáshoz</span>
-              <span class="ip-dropzone-sub">{pendingImportImages.length} / {MAX_IMPORT_IMAGES} oldal</span>
-              <input
-                type="file"
-                accept=".txt,.csv,.coord,text/plain,image/*,application/octet-stream"
-                class="ip-dropzone-input"
-                multiple
-                onchange={onFilePick}
-              />
-            </label>
-
-            {#if pendingImportImages.length > 0}
-              <div class="ip-thumbs" role="region" aria-label="Kiválasztott oldalak">
-                {#each pendingImportImages as item, ii (item.url)}
-                  <figure class="ip-thumb">
-                    <img src={item.url} alt="{ii + 1}. oldal előnézete" class="ip-thumb-img" />
-                    <figcaption class="ip-thumb-cap">
-                      <span class="ip-thumb-idx">{ii + 1}</span>
-                      <span class="ip-thumb-name" title={item.file.name}>{item.file.name}</span>
-                      <button
-                        type="button"
-                        class="ip-thumb-x"
-                        aria-label="Oldal eltávolítása"
-                        onclick={() => removePendingImage(ii)}
-                        disabled={ocrBusy}
-                      >×</button>
-                    </figcaption>
-                  </figure>
-                {/each}
-              </div>
-            {/if}
-
-            <div class="ip-upload-actions">
-              <button
-                type="button"
-                class="btn btn-primary-agri"
-                disabled={ocrBusy || pendingImportImages.length === 0}
-                onclick={() => void runPendingImportRead()}
-              >
-                {#if ocrBusy}
-                  <span class="ip-spinner" aria-hidden="true"></span>
-                  OCR fut…
-                {:else}
-                  Tábla kiolvasása ({pendingImportImages.length} oldal)
-                {/if}
-              </button>
-              <button
-                type="button"
-                class="btn btn-ghost-agri"
-                disabled={ocrBusy || pendingImportImages.length === 0}
-                onclick={() => clearPendingImportImages()}
-              >
-                Oldalak ürítése
-              </button>
-            </div>
-
-            <p class="ip-upload-foot">
-              {#if hasBackendForAi}
-                Felismerés: szerveroldali AI (Gemini / Ollama), majd Tesseract a böngészőben.
-              {:else}
-                Felismerés: Tesseract a böngészőben.
-              {/if}
-            </p>
-
-            {#if extractInfo}
-              <p class="ip-info" role="status">{extractInfo}</p>
-            {/if}
-          </div>
-        {/if}
-
-        {#if inputMode === 'draw'}
-          <div class="draw-mode-panel file-panel-soft">
-            <p class="file-panel-hint">
-              A térképen koppints a poligon csúcsaira (legalább 3). A mentés után a határ <strong>Stereo 70</strong>
-              szegmensekként kerül a listába. Románia környékére nagyíts a pontos E/N értékekhez.
-            </p>
-            <button type="button" class="btn btn-primary-agri draw-start-btn" onclick={goToMapDraw}>
-              {isMobile ? 'Térkép megnyitása és rajzolás' : 'Rajzolás indítása a térképen'}
-            </button>
-          </div>
-        {/if}
-
-        {#if inputMode === 'coords'}
-          <div class="sub-mode">
-            <span class="sub-mode-label">Megjelenítés</span>
-            <div class="mode-toggle mode-toggle-pill">
-              <button
-                type="button"
-                class="mode-btn"
-                class:active={coordSubMode === 'table'}
-                aria-pressed={coordSubMode === 'table'}
-                onclick={() => (coordSubMode = 'table')}
-              >
-                Táblázat (szegmensek)
-              </button>
-              <button
-                type="button"
-                class="mode-btn"
-                class:active={coordSubMode === 'raw'}
-                aria-pressed={coordSubMode === 'raw'}
-                onclick={() => (coordSubMode = 'raw')}
-              >
-                Nyers szöveg
-              </button>
-            </div>
-          </div>
-        {/if}
-
-        {#if (inputMode === 'coords' && coordSubMode === 'table') || inputMode === 'file'}
+        {#if isLoadedFlow}
+          <!-- Loaded existing field via /map/load/[id] — legacy single-screen layout -->
           {#if extractedMeta}
             {@const entries = metaEntries(extractedMeta)}
             {#if entries.length > 0}
@@ -1313,10 +1299,7 @@
                 </header>
                 <dl class="ip-meta-dl">
                   {#each entries as e (e.key)}
-                    <div>
-                      <dt>{e.label}</dt>
-                      <dd>{e.value}</dd>
-                    </div>
+                    <div><dt>{e.label}</dt><dd>{e.value}</dd></div>
                   {/each}
                 </dl>
               </section>
@@ -1329,12 +1312,9 @@
                 <h3 class="ip-parcel-title">{bi + 1}. parcella</h3>
                 <span class="ip-parcel-meta">{block.rows.filter((r) => r.startE && r.endE).length} szegmens</span>
                 {#if parcelBlocks.length > 1}
-                  <button type="button" class="ip-parcel-del" onclick={() => removeParcel(bi)}>
-                    Parcella törlése
-                  </button>
+                  <button type="button" class="ip-parcel-del" onclick={() => removeParcel(bi)}>Parcella törlése</button>
                 {/if}
               </header>
-
               <div class="ip-table-wrap">
                 <table class="ip-seg-table">
                   <thead>
@@ -1365,25 +1345,13 @@
                           <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.endE} placeholder="431.686,918" /></td>
                           <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.endN} placeholder="544.556,046" /></td>
                         {:else}
-                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
-                            {row.startE ? formatStereoEuropean(row.startE) : '—'}
-                          </td>
-                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
-                            {row.startN ? formatStereoEuropean(row.startN) : '—'}
-                          </td>
-                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
-                            {row.endE ? formatStereoEuropean(row.endE) : '—'}
-                          </td>
-                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">
-                            {row.endN ? formatStereoEuropean(row.endN) : '—'}
-                          </td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.startE ? formatStereoEuropean(row.startE) : '—'}</td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.startN ? formatStereoEuropean(row.startN) : '—'}</td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.endE ? formatStereoEuropean(row.endE) : '—'}</td>
+                          <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.endN ? formatStereoEuropean(row.endN) : '—'}</td>
                         {/if}
                         <td class="ip-td-len mono">
-                          {#if rowLengthLabel(row) === '—'}
-                            —
-                          {:else}
-                            {formatLengthEuropean(Number.parseFloat(rowLengthLabel(row)))}
-                          {/if}
+                          {#if rowLengthLabel(row) === '—'}—{:else}{formatLengthEuropean(Number.parseFloat(rowLengthLabel(row)))}{/if}
                         </td>
                         <td class="ip-td-act">
                           {#if editing}
@@ -1400,77 +1368,383 @@
                   </tbody>
                 </table>
               </div>
-
               <div class="ip-parcel-toolbar">
                 <button type="button" class="btn btn-soft" onclick={() => addRow(bi)}>+ Új szegmens sor</button>
-                {#if editingRow && editingRow.blockId === block.id}
-                  <button type="button" class="btn btn-ghost-agri" onclick={stopEditRow}>Szerkesztés vége</button>
-                {/if}
               </div>
             </section>
           {/each}
 
-          <button
-            type="button"
-            class="btn btn-outline-dashed"
-            onclick={addParcel}
-          >
-            + Új parcella (külön föld)
-          </button>
-        {:else if inputMode === 'coords' && coordSubMode === 'raw'}
-          <label class="map-label" for="coord-input">Nyers lista — E, N (méter; több parcella: <code>---</code>)</label>
-          <textarea
-            id="coord-input"
-            class="coord-input coord-input-soft"
-            rows="8"
-            bind:value={coordText}
-            spellcheck="false"
-            autocomplete="off"
-            aria-describedby="coord-help"
-          ></textarea>
-          <p id="coord-help" class="coord-help">
-            Poligon pontjai soronként. Több parcella: <code>---</code> elválasztó. A román okmány
-            <strong>E, N</strong> sorrendje.
-          </p>
-        {/if}
+          {#if error}<p class="coord-error" role="alert">{error}</p>{/if}
 
-        {#if error}
-          <p class="coord-error" role="alert">{error}</p>
-        {/if}
-
-        <div class="save-block">
-          <label class="map-label" for="field-save-name">Föld mentése</label>
-          <div class="save-row-inner">
-            <input
-              id="field-save-name"
-              class="cell-in save-name-input"
-              type="text"
-              bind:value={fieldSaveName}
-              placeholder="Név (pl. szőlő, dűlő)"
-              maxlength="120"
-            />
-            <button
-              type="button"
-              class="btn btn-primary-agri"
-              onclick={() => void saveFieldToBackend()}
-              disabled={saveBusy}
-            >
-              {saveBusy ? 'Mentés…' : 'Mentés'}
-            </button>
+          <div class="save-block">
+            <label class="map-label" for="field-save-name">Mentés (új másolat)</label>
+            <div class="save-row-inner">
+              <input id="field-save-name" class="cell-in save-name-input" type="text" bind:value={fieldSaveName} placeholder="Név" maxlength="120" />
+              <button type="button" class="btn btn-primary-agri" onclick={() => void saveFieldToBackend()} disabled={saveBusy}>
+                {saveBusy ? 'Mentés…' : 'Mentés'}
+              </button>
+            </div>
+            {#if saveMessage}<p class="save-ok" role="status">{saveMessage}</p>{/if}
           </div>
-          <label class="save-also-row">
-            <input type="checkbox" bind:checked={saveAlsoAsField} />
-            Területként is rögzítem (megjelenik a Területek listában)
-          </label>
-          {#if saveMessage}
-            <p class="save-ok" role="status">{saveMessage} <a href="/saved">Elmentett földek</a></p>
-          {/if}
-        </div>
 
-        <div class="map-actions">
-          <button type="button" class="btn btn-primary-agri" onclick={drawAll}>Közelítés a földre</button>
-          <button type="button" class="btn btn-ghost-agri" onclick={clearParcel}>Térkép ürítése</button>
-        </div>
+          <div class="map-actions">
+            <button type="button" class="btn btn-primary-agri" onclick={drawAll}>Közelítés a földre</button>
+            <button type="button" class="btn btn-ghost-agri" onclick={clearParcel}>Térkép ürítése</button>
+          </div>
+        {:else}
+          <!-- New entry — 3-step wizard -->
+          <div class="wz" role="region" aria-label="Új terület varázsló">
+            <header class="wz-stepper" aria-label="Lépések">
+              <div class="wz-step" class:wz-step--on={wizardStep === 1} class:wz-step--done={wizardStep > 1}>
+                <span class="wz-step-dot">1</span>
+                <span class="wz-step-label">Feltöltés</span>
+              </div>
+              <span class="wz-step-line" class:wz-step-line--done={wizardStep > 1}></span>
+              <div class="wz-step" class:wz-step--on={wizardStep === 2} class:wz-step--done={wizardStep > 2}>
+                <span class="wz-step-dot">2</span>
+                <span class="wz-step-label">Ellenőrzés</span>
+              </div>
+              <span class="wz-step-line" class:wz-step-line--done={wizardStep > 2}></span>
+              <div class="wz-step" class:wz-step--on={wizardStep === 3}>
+                <span class="wz-step-dot">3</span>
+                <span class="wz-step-label">Mentés</span>
+              </div>
+            </header>
+
+            {#if wizardStep === 1}
+              <div class="wz-body">
+                <div class="ip-upload-card wz-upload">
+                  <header class="ip-upload-head">
+                    <h3 class="ip-upload-title">Carte Funciară lapok</h3>
+                    <p class="ip-upload-sub">
+                      Tölts fel max. {MAX_IMPORT_IMAGES} oldalt (JPG, PNG). A rendszer kinyeri a
+                      <em>Lungime segmente</em> tábla pontjait, és összefűzi az oldalakat egy parcellává — az ismétlődő
+                      sorokat automatikusan kiszűri. Aláírás, pecsét, rajz figyelmen kívül marad.
+                    </p>
+                  </header>
+                  <label
+                    class="ip-dropzone"
+                    class:ip-dropzone--hover={dragHover}
+                    class:ip-dropzone--full={pendingImportImages.length >= MAX_IMPORT_IMAGES}
+                    ondragenter={(e) => { e.preventDefault(); dragHover = true }}
+                    ondragover={(e) => { e.preventDefault(); dragHover = true }}
+                    ondragleave={() => (dragHover = false)}
+                    ondrop={onDropZone}
+                  >
+                    <span class="ip-dropzone-ico" aria-hidden="true">⤓</span>
+                    <span class="ip-dropzone-title">Húzd ide az oldalakat, vagy kattints a tallózáshoz</span>
+                    <span class="ip-dropzone-sub">{pendingImportImages.length} / {MAX_IMPORT_IMAGES} oldal</span>
+                    <input type="file" accept="image/*,.txt,.csv" class="ip-dropzone-input" multiple onchange={onFilePick} />
+                  </label>
+
+                  {#if pendingImportImages.length > 0}
+                    <div class="ip-thumbs" role="region" aria-label="Kiválasztott oldalak">
+                      {#each pendingImportImages as item, ii (item.url)}
+                        <figure class="ip-thumb">
+                          <img src={item.url} alt="{ii + 1}. oldal" class="ip-thumb-img" />
+                          <figcaption class="ip-thumb-cap">
+                            <span class="ip-thumb-idx">{ii + 1}</span>
+                            <span class="ip-thumb-name" title={item.file.name}>{item.file.name}</span>
+                            <button type="button" class="ip-thumb-x" aria-label="Eltávolítás" onclick={() => removePendingImage(ii)} disabled={ocrBusy}>×</button>
+                          </figcaption>
+                        </figure>
+                      {/each}
+                    </div>
+                  {/if}
+
+                  <div class="ip-upload-actions">
+                    <button
+                      type="button"
+                      class="btn btn-primary-agri"
+                      disabled={ocrBusy || pendingImportImages.length === 0}
+                      onclick={() => void runPendingImportRead()}
+                    >
+                      {#if ocrBusy}
+                        <span class="ip-spinner" aria-hidden="true"></span>
+                        {#if ocrProgress && ocrProgress.total > 1}
+                          OCR fut… {ocrProgress.current}/{ocrProgress.total} oldal
+                        {:else}
+                          OCR fut…
+                        {/if}
+                      {:else}
+                        Tábla kiolvasása ({pendingImportImages.length} oldal)
+                      {/if}
+                    </button>
+                    {#if pendingImportImages.length > 0}
+                      <button type="button" class="btn btn-ghost-agri" disabled={ocrBusy} onclick={() => clearPendingImportImages()}>Törlés</button>
+                    {/if}
+                  </div>
+
+                  {#if ocrBusy && ocrProgress && ocrProgress.total > 1}
+                    <p class="ip-info" role="status" aria-live="polite">
+                      Olvasás folyamatban: {ocrProgress.current} / {ocrProgress.total} oldal
+                    </p>
+                  {/if}
+                </div>
+
+                <div class="wz-divider"><span>Vagy másik módszer</span></div>
+
+                <div class="wz-method-row">
+                  <button
+                    type="button"
+                    class="wz-method"
+                    onclick={() => {
+                      wizardEntry = 'manual'
+                      coordSubMode = 'table'
+                      inputMode = 'coords'
+                      wizardStep = 2
+                    }}
+                  >
+                    <span class="wz-method-ico" aria-hidden="true">⌨</span>
+                    <span class="wz-method-text">
+                      <span class="wz-method-title">Kézi beírás</span>
+                      <span class="wz-method-sub">Töltsd ki a szegmens táblázatot</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    class="wz-method"
+                    onclick={() => {
+                      wizardEntry = 'draw'
+                      goToMapDraw()
+                    }}
+                  >
+                    <span class="wz-method-ico" aria-hidden="true">✎</span>
+                    <span class="wz-method-text">
+                      <span class="wz-method-title">Rajzolás</span>
+                      <span class="wz-method-sub">Pontok elhelyezése a térképen</span>
+                    </span>
+                  </button>
+                </div>
+
+                {#if error}<p class="coord-error" role="alert">{error}</p>{/if}
+              </div>
+
+              <footer class="wz-actions">
+                <button type="button" class="btn btn-ghost-agri" onclick={() => { clearParcel(); showFormPanel = false }}>Mégse</button>
+                <button
+                  type="button"
+                  class="btn btn-primary-agri"
+                  disabled={!ringsValid}
+                  onclick={() => (wizardStep = 2)}
+                >
+                  Tovább →
+                </button>
+              </footer>
+            {/if}
+
+            {#if wizardStep === 2}
+              <div class="wz-body">
+                {#if extractResult && wizardEntry === 'upload'}
+                  <section class="wz-ok" role="status" aria-live="polite">
+                    <span class="wz-ok-ico" aria-hidden="true">✓</span>
+                    <p class="wz-ok-text">
+                      <strong>{extractResult.rows} szegmens</strong> kiolvasva
+                      <strong>{extractResult.pages}</strong>
+                      {extractResult.pages === 1 ? 'oldalból' : 'oldalból'}
+                      · {methodLabel(extractResult.method)}
+                      {#if extractResult.dedup > 0}
+                        · {extractResult.dedup} ismétlődést kiszűrtünk
+                      {/if}
+                    </p>
+                    <button
+                      type="button"
+                      class="wz-ok-x"
+                      onclick={() => (extractResult = null)}
+                      aria-label="Üzenet bezárása"
+                    >×</button>
+                  </section>
+                {/if}
+
+                {#if extractedMeta && wizardEntry === 'upload'}
+                  {@const entries = metaEntries(extractedMeta)}
+                  {#if entries.length > 0}
+                    <section class="ip-meta-card" aria-label="Telekkönyvi adatok">
+                      <header class="ip-meta-head">
+                        <span class="ip-meta-eye">Telekkönyvi adatok</span>
+                        <button type="button" class="ip-meta-x" onclick={clearExtractedMeta} aria-label="Elrejt">×</button>
+                      </header>
+                      <dl class="ip-meta-dl">
+                        {#each entries as e (e.key)}
+                          <div><dt>{e.label}</dt><dd>{e.value}</dd></div>
+                        {/each}
+                      </dl>
+                    </section>
+                  {/if}
+                {/if}
+
+                {#each parcelBlocks as block, bi (block.id)}
+                  <section class="ip-parcel">
+                    <header class="ip-parcel-head">
+                      <h3 class="ip-parcel-title">{bi + 1}. parcella</h3>
+                      <span class="ip-parcel-meta">{block.rows.filter((r) => r.startE && r.endE).length} szegmens</span>
+                      {#if parcelBlocks.length > 1}
+                        <button type="button" class="ip-parcel-del" onclick={() => removeParcel(bi)}>Parcella törlése</button>
+                      {/if}
+                    </header>
+                    <div class="ip-table-wrap">
+                      <table class="ip-seg-table">
+                        <thead>
+                          <tr>
+                            <th class="ip-th-num">#</th>
+                            <th class="ip-th-coord">Kezdőpont E</th>
+                            <th class="ip-th-coord">Kezdőpont N</th>
+                            <th class="ip-th-coord">Végpont E</th>
+                            <th class="ip-th-coord">Végpont N</th>
+                            <th class="ip-th-len">Hossz</th>
+                            <th class="ip-th-act"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {#each block.rows as row, ri (`${block.id}-${ri}`)}
+                            {@const editing = isEditingRow(block.id, ri)}
+                            <tr class:ip-tr--editing={editing}>
+                              <td class="ip-td-num">
+                                {#if editing}
+                                  <input class="cell-in ip-in-num" type="text" bind:value={row.punctInceput} placeholder="1" />
+                                {:else}
+                                  <span class="ip-num">{row.punctInceput || ri + 1}</span>
+                                {/if}
+                              </td>
+                              {#if editing}
+                                <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.startE} placeholder="431.548,951" /></td>
+                                <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.startN} placeholder="544.692,074" /></td>
+                                <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.endE} placeholder="431.686,918" /></td>
+                                <td><input class="cell-in mono ip-in-coord" type="text" bind:value={row.endN} placeholder="544.556,046" /></td>
+                              {:else}
+                                <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.startE ? formatStereoEuropean(row.startE) : '—'}</td>
+                                <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.startN ? formatStereoEuropean(row.startN) : '—'}</td>
+                                <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.endE ? formatStereoEuropean(row.endE) : '—'}</td>
+                                <td class="ip-td-coord mono" onclick={() => startEditRow(block.id, ri)} role="button" tabindex="0">{row.endN ? formatStereoEuropean(row.endN) : '—'}</td>
+                              {/if}
+                              <td class="ip-td-len mono">
+                                {#if rowLengthLabel(row) === '—'}—{:else}{formatLengthEuropean(Number.parseFloat(rowLengthLabel(row)))}{/if}
+                              </td>
+                              <td class="ip-td-act">
+                                {#if editing}
+                                  <button type="button" class="ip-row-btn ip-row-btn--ok" title="Kész" onclick={stopEditRow}>✓</button>
+                                {:else}
+                                  <button type="button" class="ip-row-btn" title="Szerkesztés" onclick={() => startEditRow(block.id, ri)}>✎</button>
+                                {/if}
+                                {#if block.rows.length > 1}
+                                  <button type="button" class="ip-row-btn ip-row-btn--del" title="Sor törlése" onclick={() => removeRow(bi, ri)}>×</button>
+                                {/if}
+                              </td>
+                            </tr>
+                          {/each}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div class="ip-parcel-toolbar">
+                      <button type="button" class="btn btn-soft" onclick={() => addRow(bi)}>+ Új szegmens sor</button>
+                      {#if editingRow && editingRow.blockId === block.id}
+                        <button type="button" class="btn btn-ghost-agri" onclick={stopEditRow}>Szerkesztés vége</button>
+                      {/if}
+                    </div>
+                  </section>
+                {/each}
+
+                <button type="button" class="btn btn-outline-dashed" onclick={addParcel}>+ Új parcella (külön föld)</button>
+
+                {#if error}<p class="coord-error" role="alert">{error}</p>{/if}
+              </div>
+
+              <footer class="wz-actions">
+                <button type="button" class="btn btn-ghost-agri" onclick={() => (wizardStep = 1)}>← Vissza</button>
+                <button
+                  type="button"
+                  class="btn btn-primary-agri"
+                  disabled={!ringsValid}
+                  onclick={() => {
+                    if (!wizardField.sizeHa) {
+                      const a = totalRingsAreaHa()
+                      if (a > 0) wizardField.sizeHa = (Math.round(a * 100) / 100).toString().replace('.', ',')
+                    }
+                    wizardStep = 3
+                  }}
+                >
+                  Tovább →
+                </button>
+              </footer>
+            {/if}
+
+            {#if wizardStep === 3}
+              <div class="wz-body">
+                <section class="wz-summary" aria-label="Összegzés">
+                  <div>
+                    <span class="wz-summary-k">Szegmensek</span>
+                    <span class="wz-summary-v">{totalSegmentCount()}</span>
+                  </div>
+                  <div>
+                    <span class="wz-summary-k">Becsült méret</span>
+                    <span class="wz-summary-v">{formatLengthEuropean(totalRingsAreaHa(), 2).replace(' m', ' ha')}</span>
+                  </div>
+                  <div>
+                    <span class="wz-summary-k">Parcellák</span>
+                    <span class="wz-summary-v">{parcelBlocks.length}</span>
+                  </div>
+                </section>
+
+                <form
+                  class="fv-form wz-form"
+                  onsubmit={(e) => {
+                    e.preventDefault()
+                    void saveFieldToBackend()
+                  }}
+                >
+                  <label class="fv-form-row">
+                    <span>Név <em class="wz-required">*</em></span>
+                    <input type="text" bind:value={wizardField.name} placeholder="pl. T-01, Zöldvölgy észak" required maxlength="80" />
+                  </label>
+
+                  <div class="fv-form-row-grid">
+                    <label class="fv-form-row">
+                      <span>Növény <em class="wz-required">*</em></span>
+                      <select bind:value={wizardField.cropKey} required>
+                        {#each Object.entries(CROP_STYLE) as [k, v] (k)}
+                          <option value={k}>{v.label}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    <label class="fv-form-row">
+                      <span>Méret (ha)</span>
+                      <input type="text" inputmode="decimal" bind:value={wizardField.sizeHa} placeholder="auto a poligon alapján" />
+                    </label>
+                  </div>
+
+                  <div class="fv-form-row-grid">
+                    <label class="fv-form-row">
+                      <span>Major / gazdaság</span>
+                      <input type="text" bind:value={wizardField.farmName} placeholder="pl. Zöldvölgy major" maxlength="120" />
+                    </label>
+                    <label class="fv-form-row">
+                      <span>Státusz</span>
+                      <input type="text" bind:value={wizardField.status} placeholder="Aktív" maxlength="32" />
+                    </label>
+                  </div>
+
+                  {#if error}<p class="coord-error" role="alert">{error}</p>{/if}
+                  {#if saveMessage}<p class="save-ok" role="status">{saveMessage}</p>{/if}
+
+                  <footer class="wz-actions">
+                    <button type="button" class="btn btn-ghost-agri" onclick={() => (wizardStep = 2)} disabled={saveBusy}>← Vissza</button>
+                    <button
+                      type="submit"
+                      class="btn btn-primary-agri"
+                      disabled={saveBusy || !wizardField.name.trim() || !wizardField.cropKey}
+                    >
+                      {saveBusy ? 'Mentés…' : 'Mentés a Területek közé'}
+                    </button>
+                  </footer>
+                </form>
+              </div>
+            {/if}
+          </div>
+
+          <div class="map-actions wz-map-actions">
+            <button type="button" class="btn btn-soft" onclick={drawAll}>Közelítés a poligonra</button>
+          </div>
+        {/if}
       </div>
     </div>
   </div>
@@ -3772,5 +4046,287 @@
     flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 0.7rem;
+  }
+
+  /* ===== Wizard (3-step Field creation flow) ===== */
+
+  .wz {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .wz-stepper {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.85rem 0.95rem;
+    background: var(--nav-bg, #fff);
+    border: 1px solid var(--border, #dcd4c8);
+    border-radius: 14px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+
+  .wz-step {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: color-mix(in srgb, var(--text, #4a5568) 65%, transparent);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .wz-step--on {
+    color: var(--text-h, #2c2824);
+  }
+
+  .wz-step--done {
+    color: var(--accent, #3d6b47);
+  }
+
+  .wz-step-dot {
+    flex-shrink: 0;
+    width: 1.55rem;
+    height: 1.55rem;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--border, #dcd4c8) 80%, transparent);
+    background: var(--nav-bg, #fff);
+    color: color-mix(in srgb, var(--text, #4a5568) 75%, transparent);
+    font-size: 0.78rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  }
+
+  .wz-step--on .wz-step-dot {
+    background: var(--accent, #3d6b47);
+    border-color: var(--accent, #3d6b47);
+    color: #fff;
+  }
+
+  .wz-step--done .wz-step-dot {
+    background: color-mix(in srgb, var(--accent, #3d6b47) 18%, var(--nav-bg, #fff));
+    border-color: var(--accent, #3d6b47);
+    color: var(--accent, #3d6b47);
+  }
+
+  .wz-step-line {
+    flex: 1;
+    height: 2px;
+    background: color-mix(in srgb, var(--border, #dcd4c8) 80%, transparent);
+    border-radius: 2px;
+  }
+
+  .wz-step-line--done {
+    background: color-mix(in srgb, var(--accent, #3d6b47) 70%, var(--border, #dcd4c8));
+  }
+
+  @media (max-width: 480px) {
+    .wz-step-label {
+      display: none;
+    }
+  }
+
+  .wz-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .wz-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.55rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid color-mix(in srgb, var(--border, #dcd4c8) 60%, transparent);
+  }
+
+  .wz-actions .btn {
+    min-width: 7rem;
+  }
+
+  /* Step 1 alternates */
+  .wz-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin: 0.35rem 0;
+    color: color-mix(in srgb, var(--text, #4a5568) 65%, transparent);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .wz-divider::before,
+  .wz-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: color-mix(in srgb, var(--border, #dcd4c8) 80%, transparent);
+  }
+
+  .wz-method-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem;
+  }
+
+  @media (max-width: 480px) {
+    .wz-method-row {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .wz-method {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.85rem 1rem;
+    background: var(--nav-bg, #fff);
+    border: 1px solid var(--border, #dcd4c8);
+    border-radius: 12px;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.06s ease;
+  }
+
+  .wz-method:hover {
+    border-color: var(--accent, #3d6b47);
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 30%, var(--nav-bg, #fff));
+  }
+
+  .wz-method:active {
+    transform: translateY(1px);
+  }
+
+  .wz-method-ico {
+    width: 2.2rem;
+    height: 2.2rem;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 70%, var(--nav-bg, #fff));
+    color: var(--accent, #3d6b47);
+    font-size: 1.1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .wz-method-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+
+  .wz-method-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-h, #2c2824);
+  }
+
+  .wz-method-sub {
+    font-size: 0.75rem;
+    color: color-mix(in srgb, var(--text, #4a5568) 75%, transparent);
+  }
+
+  /* Step 3 summary */
+  .wz-summary {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.55rem;
+    padding: 0.85rem 1rem;
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 35%, var(--nav-bg, #fff));
+    border: 1px solid color-mix(in srgb, var(--accent, #3d6b47) 25%, var(--border, #dcd4c8));
+    border-radius: 12px;
+  }
+
+  .wz-summary > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+
+  .wz-summary-k {
+    font-size: 0.68rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: color-mix(in srgb, var(--text, #4a5568) 75%, transparent);
+  }
+
+  .wz-summary-v {
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--text-h, #2c2824);
+  }
+
+  .wz-form {
+    margin-top: 0.25rem;
+  }
+
+  .wz-required {
+    color: #c53030;
+    font-style: normal;
+    font-weight: 800;
+  }
+
+  .wz-map-actions {
+    margin-top: 0.5rem;
+  }
+
+  /* Success banner shown on step 2 after OCR completes */
+  .wz-ok {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.6rem 0.85rem;
+    background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 70%, var(--nav-bg, #fff));
+    border: 1px solid color-mix(in srgb, var(--accent, #3d6b47) 35%, var(--border, #dcd4c8));
+    border-radius: 10px;
+    color: var(--text-h, #2c2824);
+    font-size: 0.88rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+
+  .wz-ok-ico {
+    flex-shrink: 0;
+    width: 1.55rem;
+    height: 1.55rem;
+    border-radius: 50%;
+    background: var(--accent, #3d6b47);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 0.85rem;
+  }
+
+  .wz-ok-text {
+    margin: 0;
+    flex: 1;
+    line-height: 1.4;
+  }
+
+  .wz-ok-x {
+    width: 1.6rem;
+    height: 1.6rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+  }
+
+  .wz-ok-x:hover {
+    background: var(--code-bg, #ebe6dc);
   }
 </style>

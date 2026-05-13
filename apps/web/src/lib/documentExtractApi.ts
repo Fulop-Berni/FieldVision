@@ -223,6 +223,8 @@ export type ExtractMultiImagesResult = {
   meta: DocumentExtractMeta | null
   combinedLineText: string
   used: 'gemini' | 'ollama' | 'tesseract' | 'mixed' | 'none'
+  /** Sorok száma, amelyeket a deduplikáció dobott (csak az AI-rows úton). */
+  duplicatesDropped: number
 }
 
 /** Két meta-objektum összefűzése: első nem-null érték nyer mezőnként. */
@@ -294,13 +296,23 @@ export function mergeAndDedupeRows(
 /**
  * Több okmánykép sorrendben (pl. tördelt „Lungime segmente” tábla): képenként AI/OCR,
  * majd a szegmens-sorok deduplikált egyesítése — csak a táblázat értékei.
+ *
+ * `onProgress` opcionális — minden kép feldolgozása ELŐTT meghívjuk
+ * `(current, total)` 1-indexed számokkal, hogy a hívó UI haladás-jelzőt mutathasson.
  */
 export async function extractSegmentRowsFromImageFiles(
   files: File[],
   signal?: AbortSignal,
+  onProgress?: (current: number, total: number) => void,
 ): Promise<ExtractMultiImagesResult> {
   if (files.length === 0) {
-    return { rows: null, meta: null, combinedLineText: '', used: 'none' }
+    return {
+      rows: null,
+      meta: null,
+      combinedLineText: '',
+      used: 'none',
+      duplicatesDropped: 0,
+    }
   }
 
   const rowsByImage: SegmentRowData[][] = []
@@ -311,6 +323,13 @@ export async function extractSegmentRowsFromImageFiles(
   let anyTess = false
 
   for (let i = 0; i < files.length; i++) {
+    if (onProgress) {
+      try {
+        onProgress(i + 1, files.length)
+      } catch {
+        /* ignore consumer errors */
+      }
+    }
     const file = files[i]!
     const r = await extractTextFromImageFilePreferAi(file, signal)
     const label = `[${i + 1}/${files.length}]`
@@ -338,7 +357,9 @@ export async function extractSegmentRowsFromImageFiles(
     if (r.used === 'tesseract' && trimmed) anyTess = true
   }
 
+  const totalBeforeDedup = rowsByImage.reduce((acc, l) => acc + l.length, 0)
   const merged = mergeAndDedupeRows(rowsByImage)
+  const duplicatesDropped = Math.max(0, totalBeforeDedup - merged.length)
   let rows: SegmentRowData[] | null = merged.length > 0 ? merged : null
 
   const joinedFallback = rawChunks.join('\n\n')
@@ -361,5 +382,5 @@ export async function extractSegmentRowsFromImageFiles(
     else used = 'tesseract'
   }
 
-  return { rows, meta: mergedMeta, combinedLineText, used }
+  return { rows, meta: mergedMeta, combinedLineText, used, duplicatesDropped }
 }
