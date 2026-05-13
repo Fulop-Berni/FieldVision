@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { CROP_STYLE, DEMO_USER, type CropKey } from './demoData'
+  import { CROP_STYLE, type CropKey } from './demoData'
   import { listActivity, type ActivityItem } from './activityApi'
   import { getDashboardStats, type DashboardStats } from './dashboardApi'
   import { listFields, type FieldSummary } from './fieldsApi'
+  import { authStore } from './authStore.svelte'
   import {
     DEFAULT_WEATHER_LAT,
     DEFAULT_WEATHER_LNG,
@@ -70,8 +71,15 @@
     weatherErr = null
     try {
       const [now, fc] = await Promise.all([
-        getCurrentWeather(DEFAULT_WEATHER_LAT, DEFAULT_WEATHER_LNG),
-        getForecast(DEFAULT_WEATHER_LAT, DEFAULT_WEATHER_LNG, 5),
+        getCurrentWeather(
+          authStore.user?.placeLat ?? DEFAULT_WEATHER_LAT,
+          authStore.user?.placeLng ?? DEFAULT_WEATHER_LNG,
+        ),
+        getForecast(
+          authStore.user?.placeLat ?? DEFAULT_WEATHER_LAT,
+          authStore.user?.placeLng ?? DEFAULT_WEATHER_LNG,
+          5,
+        ),
       ])
       weather = now
       forecast = fc
@@ -134,7 +142,7 @@
 <section class="db" aria-label="Irányítópult">
   <header class="db-hello">
     <div>
-      <h1 class="db-title">Üdv újra, {DEMO_USER.name}.</h1>
+      <h1 class="db-title">Üdv újra, {authStore.user?.name ?? '—'}.</h1>
       <p class="db-sub">{todayHu()}</p>
     </div>
   </header>

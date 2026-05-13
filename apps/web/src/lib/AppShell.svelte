@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { goto } from '$app/navigation'
   import { page } from '$app/state'
-  import { DEMO_USER } from './demoData'
+  import { roleInitials, roleLabel } from './authApi'
+  import { authStore } from './authStore.svelte'
+  import ProfileEditDialog from './forms/ProfileEditDialog.svelte'
 
   let { children } = $props()
 
@@ -25,6 +28,40 @@
     { id: 'machinery' as const, href: '/machinery', label: 'Géppark', icon: '⚙' },
     { id: 'operations' as const, href: '/operations', label: 'Műveletek', icon: '☷' },
   ]
+
+  const userName = $derived(authStore.user?.name ?? '—')
+  const userRole = $derived(
+    authStore.user ? roleLabel(authStore.user.role) : '',
+  )
+  const userInitials = $derived(roleInitials(userName))
+
+  let profileMenuOpen = $state(false)
+  let profileDialogOpen = $state(false)
+  let profileBtnEl: HTMLDivElement | undefined = $state()
+
+  function logout(): void {
+    authStore.clear()
+    profileMenuOpen = false
+    void goto('/login', { replaceState: true })
+  }
+
+  $effect(() => {
+    if (!profileMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (profileBtnEl && !profileBtnEl.contains(e.target as Node)) {
+        profileMenuOpen = false
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') profileMenuOpen = false
+    }
+    document.addEventListener('mousedown', onDown, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  })
 </script>
 
 {#if isMap}
@@ -52,10 +89,10 @@
       <div class="fv-side-foot">
         <p class="fv-side-foot-label">Bejelentkezve</p>
         <div class="fv-user-mini">
-          <span class="fv-av">{DEMO_USER.initials}</span>
+          <span class="fv-av">{userInitials}</span>
           <span class="fv-user-mini-text">
-            <span class="fv-user-name">{DEMO_USER.name}</span>
-            <span class="fv-user-role">{DEMO_USER.role}</span>
+            <span class="fv-user-name">{userName}</span>
+            <span class="fv-user-role">{userRole}</span>
           </span>
         </div>
       </div>
@@ -77,14 +114,45 @@
             <span class="fv-bell">🔔</span>
             <span class="fv-badge">1</span>
           </button>
-          <button type="button" class="fv-profile-btn">
-            <span class="fv-av-lg">{DEMO_USER.initials}</span>
-            <span class="fv-profile-text">
-              <span class="fv-profile-name">{DEMO_USER.name}</span>
-              <span class="fv-profile-role">{DEMO_USER.role}</span>
-            </span>
-            <span class="fv-chev" aria-hidden="true">▾</span>
-          </button>
+          <div class="fv-profile-host" bind:this={profileBtnEl}>
+            <button
+              type="button"
+              class="fv-profile-btn"
+              aria-haspopup="menu"
+              aria-expanded={profileMenuOpen}
+              onclick={() => (profileMenuOpen = !profileMenuOpen)}
+            >
+              <span class="fv-av-lg">{userInitials}</span>
+              <span class="fv-profile-text">
+                <span class="fv-profile-name">{userName}</span>
+                <span class="fv-profile-role">{userRole}</span>
+              </span>
+              <span class="fv-chev" aria-hidden="true">▾</span>
+            </button>
+            {#if profileMenuOpen}
+              <div class="fv-profile-menu" role="menu">
+                <button
+                  type="button"
+                  class="fv-profile-menu-item"
+                  role="menuitem"
+                  onclick={() => {
+                    profileDialogOpen = true
+                    profileMenuOpen = false
+                  }}
+                >
+                  <span aria-hidden="true">✎</span> Profil szerkesztése
+                </button>
+                <button
+                  type="button"
+                  class="fv-profile-menu-item fv-profile-menu-item--danger"
+                  role="menuitem"
+                  onclick={logout}
+                >
+                  <span aria-hidden="true">⎋</span> Kijelentkezés
+                </button>
+              </div>
+            {/if}
+          </div>
         </div>
       </header>
       <main class="fv-content">
@@ -93,6 +161,11 @@
     </div>
   </div>
 {/if}
+
+<ProfileEditDialog
+  open={profileDialogOpen}
+  onClose={() => (profileDialogOpen = false)}
+/>
 
 <style>
   .fv-app {
@@ -424,5 +497,52 @@
     .fv-profile-text {
       display: none;
     }
+  }
+
+  .fv-profile-host {
+    position: relative;
+  }
+
+  .fv-profile-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.45rem);
+    min-width: 12rem;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+    padding: 0.3rem;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .fv-profile-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.65rem;
+    border: none;
+    background: transparent;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 0.85rem;
+    color: #1a202c;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .fv-profile-menu-item:hover {
+    background: #edf2f7;
+  }
+
+  .fv-profile-menu-item--danger {
+    color: #c53030;
+  }
+
+  .fv-profile-menu-item--danger:hover {
+    background: #fff5f5;
   }
 </style>
