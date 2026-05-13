@@ -5,6 +5,8 @@ import { Activity } from './activity/activity.entity';
 import { ActivityModule } from './activity/activity.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AuthModule } from './auth/auth.module';
+import { User } from './auth/user.entity';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { Equipment } from './equipment/equipment.entity';
 import { EquipmentModule } from './equipment/equipment.module';
@@ -15,6 +17,7 @@ import { FieldInputStereo70 } from './field-geometry/field-input-stereo70.entity
 import { FieldHistoryEntry } from './field/field-history.entity';
 import { FieldModule } from './field/field.module';
 import { Field } from './field/field.entity';
+import { GeocodingModule } from './geocoding/geocoding.module';
 import { Operation } from './operation/operation.entity';
 import { OperationModule } from './operation/operation.module';
 import { WeatherModule } from './weather/weather.module';
@@ -41,10 +44,13 @@ import { WeatherModule } from './weather/weather.module';
           EquipmentUtilization,
           Operation,
           Activity,
+          User,
         ],
         synchronize: true,
       }),
     }),
+    AuthModule,
+    GeocodingModule,
     FieldGeometryModule,
     ActivityModule,
     FieldModule,
