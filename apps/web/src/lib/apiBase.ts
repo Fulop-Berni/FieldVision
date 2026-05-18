@@ -41,11 +41,15 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const url = `${apiBase()}${path}`
   const token = readToken()
+  const isFormData =
+    typeof FormData !== 'undefined' && init?.body instanceof FormData
   const r = await fetch(url, {
     ...init,
     headers: {
       Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.body && !isFormData
+        ? { 'Content-Type': 'application/json' }
+        : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },

@@ -1,4 +1,13 @@
-import { apiFetch } from './apiBase'
+import { apiBase, apiFetch } from './apiBase'
+
+export const EQUIPMENT_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+const EQUIPMENT_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+])
 
 export type EquipmentStatus = 'available' | 'in_use' | 'maintenance'
 
@@ -97,4 +106,56 @@ export function logUtilization(
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+export function uploadEquipmentImage(
+  id: string,
+  file: File,
+): Promise<EquipmentSummary> {
+  const form = new FormData()
+  form.append('image', file)
+  return apiFetch<EquipmentSummary>(
+    `/equipment/${encodeURIComponent(id)}/image`,
+    { method: 'POST', body: form },
+  )
+}
+
+export function deleteEquipmentImage(id: string): Promise<EquipmentSummary> {
+  return apiFetch<EquipmentSummary>(
+    `/equipment/${encodeURIComponent(id)}/image`,
+    { method: 'DELETE' },
+  )
+}
+
+/**
+ * Returns a Hungarian validation error string if the file is not an accepted
+ * image, or null if it's fine to upload.
+ */
+export function validateEquipmentImage(file: File): string | null {
+  if (!EQUIPMENT_IMAGE_MIME.has(file.type)) {
+    return 'Csak kép: JPEG, PNG, WebP vagy GIF.'
+  }
+  if (file.size > EQUIPMENT_IMAGE_MAX_BYTES) {
+    return 'A kép maximum 8 MB lehet.'
+  }
+  return null
+}
+
+/**
+ * The server stores image URLs as relative `/uploads/...` paths.  Resolve them
+ * against `VITE_API_URL` so the browser fetches them from the API origin.
+ */
+export function resolveEquipmentImageUrl(
+  url: string | null | undefined,
+): string | null {
+  if (!url) return null
+  if (/^https?:\/\//i.test(url)) return url
+  if (url.startsWith('/uploads/')) {
+    try {
+      return `${apiBase()}${url}`
+    } catch {
+      return null
+    }
+  }
+  return url
 }
