@@ -72,4 +72,9 @@ export class UpdateOperationDto {
   @IsOptional()
   @IsIn(PRIORITIES as unknown as string[])
   priority?: (typeof PRIORITIES)[number];
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  assigneeId?: string | null;
 }

@@ -66,4 +66,8 @@ export class CreateOperationDto {
   @IsOptional()
   @IsIn(PRIORITIES as unknown as string[])
   priority?: (typeof PRIORITIES)[number];
+
+  @IsOptional()
+  @IsUUID()
+  assigneeId?: string;
 }

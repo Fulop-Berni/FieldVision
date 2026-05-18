@@ -1,13 +1,21 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ActivityModule } from '../activity/activity.module';
+import { AuthModule } from '../auth/auth.module';
+import { User } from '../auth/user.entity';
 import { Field } from '../field/field.entity';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { OperationController } from './operation.controller';
 import { OperationService } from './operation.service';
 import { Operation } from './operation.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Operation, Field]), ActivityModule],
+  imports: [
+    TypeOrmModule.forFeature([Operation, Field, User]),
+    ActivityModule,
+    AuthModule,
+    NotificationsModule,
+  ],
   controllers: [OperationController],
   providers: [OperationService],
   exports: [OperationService],

@@ -1,12 +1,16 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
+import { Brackets, Repository } from 'typeorm';
 import { ActivityService } from '../activity/activity.service';
+import { effectiveOwnerId } from '../auth/scope';
+import { User } from '../auth/user.entity';
 import { Field } from '../field/field.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { UpdateOperationDto } from './dto/update-operation.dto';
 import { Operation, OperationType } from './operation.entity';
@@ -49,6 +53,8 @@ export type OperationSummary = {
   machinery: string | null;
   statusNote: string | null;
   priority: 'low' | 'med' | 'high' | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
 };
 
 export type OperationFilter = {
@@ -65,7 +71,10 @@ export class OperationService {
     private readonly repo: Repository<Operation>,
     @InjectRepository(Field)
     private readonly fieldRepo: Repository<Field>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly activity: ActivityService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private toSummary(row: Operation): OperationSummary {
@@ -83,6 +92,8 @@ export class OperationService {
       machinery: row.machinery,
       statusNote: row.statusNote,
       priority: row.priority,
+      assigneeId: row.assignee?.id ?? row.assigneeId ?? null,
+      assigneeName: row.assignee?.name ?? null,
     };
   }
 
@@ -102,55 +113,86 @@ export class OperationService {
     };
   }
 
-  async list(args: {
-    from?: string;
-    to?: string;
-    type?: string;
-    fieldId?: string;
-  }): Promise<OperationSummary[]> {
+  /**
+   * Tenant scope predicate. Workers see only the operations assigned to them;
+   * owners see everything tenant-scoped (legacy NULL ownerId rows visible too).
+   */
+  private scopeQb(user: User) {
+    const scope = effectiveOwnerId(user);
+    const qb = this.repo
+      .createQueryBuilder('o')
+      .leftJoinAndSelect('o.field', 'field')
+      .leftJoinAndSelect('o.assignee', 'assignee')
+      .orderBy('o.start_at', 'ASC');
+    if (user.role === 'worker') {
+      qb.where('o.assignee_id = :uid', { uid: user.id });
+    } else {
+      qb.where(
+        new Brackets((b) => {
+          b.where('o.owner_id = :scope', { scope }).orWhere(
+            'o.owner_id IS NULL',
+          );
+        }),
+      );
+    }
+    return qb;
+  }
+
+  async list(
+    user: User,
+    args: { from?: string; to?: string; type?: string; fieldId?: string },
+  ): Promise<OperationSummary[]> {
     const range = this.parseRange(args.from, args.to);
-    const where: Record<string, unknown> = {};
+    const qb = this.scopeQb(user);
     if (range) {
-      where.startAt = LessThanOrEqual(range.to);
-      where.endAt = MoreThanOrEqual(range.from);
+      qb.andWhere('o.start_at <= :to AND o.end_at >= :from', {
+        from: range.from,
+        to: range.to,
+      });
     }
     if (args.type && (TYPES as ReadonlyArray<string>).includes(args.type)) {
-      where.type = args.type;
+      qb.andWhere('o.type = :type', { type: args.type });
     }
     if (args.fieldId) {
-      where.field = { id: args.fieldId };
+      qb.andWhere('field.id = :fid', { fid: args.fieldId });
     }
-    const rows = await this.repo.find({
-      where,
-      order: { startAt: 'ASC' },
-      relations: { field: true },
-    });
+    const rows = await qb.getMany();
     return rows.map((r) => this.toSummary(r));
   }
 
-  async upcoming(limit = 3): Promise<OperationSummary[]> {
+  async upcoming(user: User, limit = 3): Promise<OperationSummary[]> {
     const take = Math.max(1, Math.min(limit, 20));
-    const rows = await this.repo.find({
-      where: { startAt: MoreThanOrEqual(new Date()) },
-      order: { startAt: 'ASC' },
-      take,
-      relations: { field: true },
-    });
+    const qb = this.scopeQb(user)
+      .andWhere('o.start_at >= :now', { now: new Date() })
+      .limit(take);
+    const rows = await qb.getMany();
     return rows.map((r) => this.toSummary(r));
   }
 
-  async filters(args: {
-    from?: string;
-    to?: string;
-  }): Promise<OperationFilter[]> {
+  async filters(
+    user: User,
+    args: { from?: string; to?: string },
+  ): Promise<OperationFilter[]> {
     const range = this.parseRange(args.from, args.to);
+    const scope = effectiveOwnerId(user);
     const qb = this.repo
       .createQueryBuilder('o')
       .select('o.type', 'type')
       .addSelect('COUNT(*)::int', 'count')
       .groupBy('o.type');
+    if (user.role === 'worker') {
+      qb.where('o.assignee_id = :uid', { uid: user.id });
+    } else {
+      qb.where(
+        new Brackets((b) => {
+          b.where('o.owner_id = :scope', { scope }).orWhere(
+            'o.owner_id IS NULL',
+          );
+        }),
+      );
+    }
     if (range) {
-      qb.where('o.start_at <= :to AND o.end_at >= :from', {
+      qb.andWhere('o.start_at <= :to AND o.end_at >= :from', {
         from: range.from,
         to: range.to,
       });
@@ -175,7 +217,29 @@ export class OperationService {
     return f;
   }
 
-  async create(dto: CreateOperationDto): Promise<OperationSummary> {
+  private async resolveAssignee(
+    user: User,
+    assigneeId: string | undefined | null,
+  ): Promise<User | null> {
+    if (!assigneeId) return null;
+    const candidate = await this.userRepo.findOne({
+      where: { id: assigneeId },
+    });
+    if (!candidate) {
+      throw new BadRequestException('Nincs ilyen munkás.');
+    }
+    const scope = effectiveOwnerId(user);
+    const candidateScope = effectiveOwnerId(candidate);
+    if (candidateScope !== scope) {
+      throw new ForbiddenException('A megadott munkás nem a saját csapatodban van.');
+    }
+    return candidate;
+  }
+
+  async create(user: User, dto: CreateOperationDto): Promise<OperationSummary> {
+    if (user.role === 'worker') {
+      throw new ForbiddenException('Munkás nem hozhat létre műveletet.');
+    }
     const start = new Date(dto.startAt);
     const end = new Date(dto.endAt);
     if (end.getTime() < start.getTime()) {
@@ -184,6 +248,8 @@ export class OperationService {
       );
     }
     const field = await this.resolveField(dto.fieldId);
+    const assignee = await this.resolveAssignee(user, dto.assigneeId);
+
     const row = this.repo.create({
       title: dto.title.trim(),
       type: dto.type,
@@ -196,35 +262,60 @@ export class OperationService {
       machinery: dto.machinery?.trim() ?? null,
       statusNote: dto.statusNote?.trim() ?? null,
       priority: dto.priority ?? null,
+      assignee,
+      assigneeId: assignee?.id ?? null,
+      assignedBy: assignee ? user : null,
+      assignedById: assignee ? user.id : null,
+      ownerId: effectiveOwnerId(user),
     });
     const saved = await this.repo.save(row);
     await this.activity.log(
       'Új művelet',
-      `${saved.typeLabel}${field ? ` — ${field.name}` : ''}`,
+      `${saved.typeLabel}${field ? ` — ${field.name}` : ''}${assignee ? ` · kiosztva: ${assignee.name}` : ''}`,
       'operation',
     );
-    return this.getOne(saved.id);
+    if (assignee) {
+      await this.notifications.create({
+        recipientId: assignee.id,
+        title: `Új feladat: ${saved.typeLabel}`,
+        text: `${user.name} kiosztotta neked: ${saved.title}${field ? ` (terület: ${field.name})` : ''}.`,
+        kind: 'assignment',
+        relatedOperationId: saved.id,
+      });
+    }
+    return this.getOne(user, saved.id);
   }
 
-  async getOne(id: string): Promise<OperationSummary> {
-    const row = await this.repo.findOne({
-      where: { id },
-      relations: { field: true },
-    });
+  async getOne(user: User, id: string): Promise<OperationSummary> {
+    const row = await this.scopeQb(user).andWhere('o.id = :id', { id }).getOne();
     if (!row) {
       throw new NotFoundException(`Nincs ilyen művelet: ${id}`);
     }
     return this.toSummary(row);
   }
 
-  async update(id: string, dto: UpdateOperationDto): Promise<OperationSummary> {
-    const row = await this.repo.findOne({
-      where: { id },
-      relations: { field: true },
-    });
+  async update(
+    user: User,
+    id: string,
+    dto: UpdateOperationDto,
+  ): Promise<OperationSummary> {
+    const row = await this.scopeQb(user).andWhere('o.id = :id', { id }).getOne();
     if (!row) {
       throw new NotFoundException(`Nincs ilyen művelet: ${id}`);
     }
+    // Workers may only update the status/note of their assignment.
+    const isWorker = user.role === 'worker';
+    if (isWorker) {
+      const allowed = ['statusNote'];
+      const changedKeys = Object.keys(dto);
+      const disallowed = changedKeys.filter((k) => !allowed.includes(k));
+      if (disallowed.length > 0) {
+        throw new ForbiddenException(
+          'Munkás csak a státusz megjegyzést frissítheti.',
+        );
+      }
+    }
+
     if (dto.title !== undefined) row.title = dto.title.trim();
     if (dto.type !== undefined) {
       row.type = dto.type;
@@ -248,12 +339,32 @@ export class OperationService {
     if (dto.statusNote !== undefined)
       row.statusNote = dto.statusNote?.trim() ?? null;
     if (dto.priority !== undefined) row.priority = dto.priority ?? null;
+    if (dto.assigneeId !== undefined) {
+      const previousAssigneeId = row.assigneeId;
+      const nextAssignee = await this.resolveAssignee(user, dto.assigneeId);
+      row.assignee = nextAssignee;
+      row.assigneeId = nextAssignee?.id ?? null;
+      row.assignedBy = nextAssignee ? user : row.assignedBy;
+      row.assignedById = nextAssignee ? user.id : row.assignedById;
+      if (nextAssignee && previousAssigneeId !== nextAssignee.id) {
+        await this.notifications.create({
+          recipientId: nextAssignee.id,
+          title: `Új feladat: ${row.typeLabel}`,
+          text: `${user.name} kiosztotta neked: ${row.title}.`,
+          kind: 'assignment',
+          relatedOperationId: row.id,
+        });
+      }
+    }
     await this.repo.save(row);
-    return this.getOne(id);
+    return this.getOne(user, id);
   }
 
-  async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const row = await this.repo.findOne({ where: { id } });
+  async remove(user: User, id: string): Promise<{ deleted: true; id: string }> {
+    if (user.role === 'worker') {
+      throw new ForbiddenException('Munkás nem törölhet műveletet.');
+    }
+    const row = await this.scopeQb(user).andWhere('o.id = :id', { id }).getOne();
     if (!row) {
       throw new NotFoundException(`Nincs ilyen művelet: ${id}`);
     }
@@ -261,10 +372,10 @@ export class OperationService {
     return { deleted: true, id };
   }
 
-  async countActive(): Promise<number> {
-    const now = new Date();
-    return this.repo.count({
-      where: { endAt: MoreThanOrEqual(now) },
+  async countActive(user: User): Promise<number> {
+    const qb = this.scopeQb(user).andWhere('o.end_at >= :now', {
+      now: new Date(),
     });
+    return qb.getCount();
   }
 }

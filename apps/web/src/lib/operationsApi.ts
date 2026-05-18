@@ -23,6 +23,8 @@ export type OperationSummary = {
   machinery: string | null
   statusNote: string | null
   priority: OperationPriority | null
+  assigneeId: string | null
+  assigneeName: string | null
 }
 
 export type OperationFilter = {
@@ -44,10 +46,12 @@ export type CreateOperationPayload = {
   machinery?: string
   statusNote?: string
   priority?: OperationPriority
+  assigneeId?: string
 }
 
 export type UpdateOperationPayload = Partial<CreateOperationPayload> & {
   fieldId?: string | null
+  assigneeId?: string | null
 }
 
 export function listOperations(args?: {

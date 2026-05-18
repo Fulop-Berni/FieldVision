@@ -11,23 +11,42 @@
 
   const isMap = $derived(path === '/map' || path.startsWith('/map/'))
 
-  type NavId = 'dashboard' | 'map' | 'fields' | 'machinery' | 'operations'
+  type NavId =
+    | 'dashboard'
+    | 'map'
+    | 'fields'
+    | 'machinery'
+    | 'operations'
+    | 'workers'
 
   const activeNav = $derived.by((): NavId => {
     if (path.startsWith('/map')) return 'map'
     if (path.startsWith('/fields')) return 'fields'
     if (path.startsWith('/machinery')) return 'machinery'
     if (path.startsWith('/operations')) return 'operations'
+    if (path.startsWith('/workers')) return 'workers'
     return 'dashboard'
   })
 
-  const nav = [
-    { id: 'dashboard' as const, href: '/', label: 'Irányítópult', icon: '◉' },
-    { id: 'map' as const, href: '/map', label: 'Térkép', icon: '▦' },
-    { id: 'fields' as const, href: '/fields', label: 'Területek', icon: '▣' },
-    { id: 'machinery' as const, href: '/machinery', label: 'Géppark', icon: '⚙' },
-    { id: 'operations' as const, href: '/operations', label: 'Műveletek', icon: '☷' },
-  ]
+  type NavItem = { id: NavId; href: string; label: string; icon: string }
+  const nav = $derived.by((): NavItem[] => {
+    const base: NavItem[] = [
+      { id: 'dashboard', href: '/', label: 'Irányítópult', icon: '◉' },
+      { id: 'map', href: '/map', label: 'Térkép', icon: '▦' },
+      { id: 'fields', href: '/fields', label: 'Területek', icon: '▣' },
+      { id: 'machinery', href: '/machinery', label: 'Géppark', icon: '⚙' },
+      { id: 'operations', href: '/operations', label: 'Műveletek', icon: '☷' },
+    ]
+    if (authStore.user?.role === 'owner') {
+      base.push({
+        id: 'workers',
+        href: '/workers',
+        label: 'Munkások',
+        icon: '👥',
+      })
+    }
+    return base
+  })
 
   const userName = $derived(authStore.user?.name ?? '—')
   const userRole = $derived(

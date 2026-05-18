@@ -10,57 +10,89 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
+import { AuthService } from '../auth/auth.service';
+import { AuthedRequest, JwtAuthGuard } from '../auth/jwt.guard';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { UpdateOperationDto } from './dto/update-operation.dto';
 import { OperationService } from './operation.service';
 
+@UseGuards(JwtAuthGuard)
 @Controller('operations')
 export class OperationController {
-  constructor(private readonly service: OperationService) {}
+  constructor(
+    private readonly service: OperationService,
+    private readonly auth: AuthService,
+  ) {}
+
+  private me(req: AuthedRequest) {
+    return this.auth.findEntityById(req.user!.sub);
+  }
 
   @Get()
-  list(
+  async list(
+    @Req() req: AuthedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('type') type?: string,
     @Query('fieldId') fieldId?: string,
   ) {
-    return this.service.list({ from, to, type, fieldId });
+    const u = await this.me(req);
+    return this.service.list(u, { from, to, type, fieldId });
   }
 
   @Get('upcoming')
-  upcoming(
+  async upcoming(
+    @Req() req: AuthedRequest,
     @Query('limit', new DefaultValuePipe(3), ParseIntPipe) limit: number,
   ) {
-    return this.service.upcoming(limit);
+    const u = await this.me(req);
+    return this.service.upcoming(u, limit);
   }
 
   @Get('filters')
-  filters(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.filters({ from, to });
+  async filters(
+    @Req() req: AuthedRequest,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.filters(u, { from, to });
   }
 
   @Get(':id')
-  getOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.getOne(id);
+  async getOne(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.getOne(u, id);
   }
 
   @Post()
-  create(@Body() dto: CreateOperationDto) {
-    return this.service.create(dto);
+  async create(@Req() req: AuthedRequest, @Body() dto: CreateOperationDto) {
+    const u = await this.me(req);
+    return this.service.create(u, dto);
   }
 
   @Patch(':id')
-  update(
+  async update(
+    @Req() req: AuthedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateOperationDto,
   ) {
-    return this.service.update(id, dto);
+    const u = await this.me(req);
+    return this.service.update(u, id, dto);
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.remove(id);
+  async remove(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.remove(u, id);
   }
 }

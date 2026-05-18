@@ -2,10 +2,12 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { User } from '../auth/user.entity';
 import { Field } from '../field/field.entity';
 
 export type OperationType =
@@ -60,6 +62,25 @@ export class Operation {
 
   @Column({ type: 'varchar', length: 16, nullable: true })
   priority: OperationPriority | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'assignee_id' })
+  assignee: User | null;
+
+  @Column({ name: 'assignee_id', type: 'uuid', nullable: true })
+  assigneeId: string | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'assigned_by_id' })
+  assignedBy: User | null;
+
+  @Column({ name: 'assigned_by_id', type: 'uuid', nullable: true })
+  assignedById: string | null;
+
+  /** Tenant scope: which owner (or solo user) this operation belongs to. */
+  @Index()
+  @Column({ name: 'owner_id', type: 'uuid', nullable: true })
+  ownerId: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
