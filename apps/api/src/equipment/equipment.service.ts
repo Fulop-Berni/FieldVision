@@ -1,11 +1,15 @@
+import { promises as fsp } from 'fs';
+import { join } from 'path';
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { ActivityService } from '../activity/activity.service';
+import { effectiveOwnerId } from '../auth/scope';
+import { User } from '../auth/user.entity';
 import { Field } from '../field/field.entity';
 import { CreateEquipmentDto } from './dto/create-equipment.dto';
 import { LogUtilizationDto } from './dto/log-utilization.dto';
@@ -24,6 +28,14 @@ const VALID_STATUSES: ReadonlyArray<EquipmentStatus> = [
   'in_use',
   'maintenance',
 ];
+
+const EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
 
 export type EquipmentSummary = {
   id: string;
@@ -82,19 +94,28 @@ export class EquipmentService {
     };
   }
 
-  async list(status?: string): Promise<EquipmentSummary[]> {
-    const where = status && this.isValidStatus(status) ? { status } : {};
+  private scopedWhere(user: User, extra: Record<string, unknown> = {}) {
+    const scope = effectiveOwnerId(user);
+    return [
+      { ...extra, ownerId: scope },
+      { ...extra, ownerId: IsNull() },
+    ];
+  }
+
+  async list(user: User, status?: string): Promise<EquipmentSummary[]> {
+    const baseWhere =
+      status && this.isValidStatus(status) ? { status } : {};
     const rows = await this.repo.find({
-      where,
+      where: this.scopedWhere(user, baseWhere),
       order: { createdAt: 'DESC' },
       relations: { assignedField: true },
     });
     return rows.map((r) => this.toSummary(r));
   }
 
-  async getOne(id: string): Promise<EquipmentSummary> {
+  async getOne(user: User, id: string): Promise<EquipmentSummary> {
     const row = await this.repo.findOne({
-      where: { id },
+      where: this.scopedWhere(user, { id }),
       relations: { assignedField: true },
     });
     if (!row) {
@@ -118,7 +139,7 @@ export class EquipmentService {
     return f;
   }
 
-  async create(dto: CreateEquipmentDto): Promise<EquipmentSummary> {
+  async create(user: User, dto: CreateEquipmentDto): Promise<EquipmentSummary> {
     const status: EquipmentStatus = dto.status ?? 'available';
     const assignedField = await this.resolveAssigned(dto.assignedFieldId);
     const row = this.repo.create({
@@ -130,6 +151,7 @@ export class EquipmentService {
       alert: dto.alert?.trim() ?? null,
       imageUrl: dto.imageUrl?.trim() ?? null,
       valueEur: dto.valueEur === undefined ? null : String(dto.valueEur),
+      ownerId: effectiveOwnerId(user),
     });
     const saved = await this.repo.save(row);
     await this.activity.log(
@@ -137,12 +159,16 @@ export class EquipmentService {
       `${saved.name} hozzáadva a flottához`,
       'equipment',
     );
-    return this.getOne(saved.id);
+    return this.getOne(user, saved.id);
   }
 
-  async update(id: string, dto: UpdateEquipmentDto): Promise<EquipmentSummary> {
+  async update(
+    user: User,
+    id: string,
+    dto: UpdateEquipmentDto,
+  ): Promise<EquipmentSummary> {
     const row = await this.repo.findOne({
-      where: { id },
+      where: this.scopedWhere(user, { id }),
       relations: { assignedField: true },
     });
     if (!row) {
@@ -165,11 +191,72 @@ export class EquipmentService {
       row.assignedField = await this.resolveAssigned(dto.assignedFieldId);
     }
     await this.repo.save(row);
-    return this.getOne(id);
+    return this.getOne(user, id);
   }
 
-  async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const row = await this.repo.findOne({ where: { id } });
+  async attachImage(
+    user: User,
+    id: string,
+    file: Express.Multer.File,
+  ): Promise<EquipmentSummary> {
+    const row = await this.repo.findOne({
+      where: this.scopedWhere(user, { id }),
+      relations: { assignedField: true },
+    });
+    if (!row) {
+      throw new NotFoundException(`Nincs ilyen gép: ${id}`);
+    }
+    const ext = EXT_BY_MIME[file.mimetype];
+    if (!ext) {
+      throw new BadRequestException('Csak kép: JPEG, PNG, WebP vagy GIF.');
+    }
+    const uploadsDir = join(process.cwd(), 'uploads', 'equipment');
+    await fsp.mkdir(uploadsDir, { recursive: true });
+    const filename = `${id}-${Date.now()}.${ext}`;
+    await fsp.writeFile(join(uploadsDir, filename), file.buffer);
+
+    const previous = row.imageUrl;
+    row.imageUrl = `/uploads/equipment/${filename}`;
+    await this.repo.save(row);
+
+    if (previous && previous.startsWith('/uploads/equipment/')) {
+      const oldName = previous.slice('/uploads/equipment/'.length);
+      if (oldName && oldName !== filename) {
+        await fsp.unlink(join(uploadsDir, oldName)).catch(() => undefined);
+      }
+    }
+    return this.getOne(user, id);
+  }
+
+  async detachImage(user: User, id: string): Promise<EquipmentSummary> {
+    const row = await this.repo.findOne({
+      where: this.scopedWhere(user, { id }),
+      relations: { assignedField: true },
+    });
+    if (!row) {
+      throw new NotFoundException(`Nincs ilyen gép: ${id}`);
+    }
+    const previous = row.imageUrl;
+    row.imageUrl = null;
+    await this.repo.save(row);
+    if (previous && previous.startsWith('/uploads/equipment/')) {
+      const oldName = previous.slice('/uploads/equipment/'.length);
+      if (oldName) {
+        await fsp
+          .unlink(join(process.cwd(), 'uploads', 'equipment', oldName))
+          .catch(() => undefined);
+      }
+    }
+    return this.getOne(user, id);
+  }
+
+  async remove(
+    user: User,
+    id: string,
+  ): Promise<{ deleted: true; id: string }> {
+    const row = await this.repo.findOne({
+      where: this.scopedWhere(user, { id }),
+    });
     if (!row) {
       throw new NotFoundException(`Nincs ilyen gép: ${id}`);
     }
@@ -182,8 +269,10 @@ export class EquipmentService {
     return { deleted: true, id };
   }
 
-  async stats(): Promise<FleetStats> {
-    const rows = await this.repo.find();
+  async stats(user: User): Promise<FleetStats> {
+    const rows = await this.repo.find({
+      where: this.scopedWhere(user),
+    });
     const byStatus: Record<EquipmentStatus | 'all', number> = {
       all: rows.length,
       available: 0,
@@ -217,14 +306,17 @@ export class EquipmentService {
     };
   }
 
-  async utilization(days = 7): Promise<UtilizationRow[]> {
+  async utilization(user: User, days = 7): Promise<UtilizationRow[]> {
     const span = Math.max(1, Math.min(days, 60));
     const since = new Date();
     since.setUTCHours(0, 0, 0, 0);
     since.setUTCDate(since.getUTCDate() - (span - 1));
     const sinceIso = since.toISOString().slice(0, 10);
 
-    const equipments = await this.repo.find({ order: { createdAt: 'DESC' } });
+    const equipments = await this.repo.find({
+      where: this.scopedWhere(user),
+      order: { createdAt: 'DESC' },
+    });
     if (equipments.length === 0) return [];
 
     const ids = equipments.map((e) => e.id);
@@ -246,10 +338,13 @@ export class EquipmentService {
   }
 
   async logUtilization(
+    user: User,
     equipmentId: string,
     dto: LogUtilizationDto,
   ): Promise<EquipmentUtilization> {
-    const eq = await this.repo.findOne({ where: { id: equipmentId } });
+    const eq = await this.repo.findOne({
+      where: this.scopedWhere(user, { id: equipmentId }),
+    });
     if (!eq) {
       throw new NotFoundException(`Nincs ilyen gép: ${equipmentId}`);
     }
@@ -270,7 +365,9 @@ export class EquipmentService {
     return this.utilRepo.save(row);
   }
 
-  countAll(): Promise<number> {
-    return this.repo.count();
+  countAll(user: User): Promise<number> {
+    return this.repo.count({
+      where: this.scopedWhere(user),
+    });
   }
 }

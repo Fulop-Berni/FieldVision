@@ -32,6 +32,8 @@ services:
       OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-llava:7b}
     ports:
       - '${PORT:-3000}:3000'
+    volumes:
+      - fieldvision_uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -49,3 +51,4 @@ services:
 
 volumes:
   fieldvision_pg:
+  fieldvision_uploads:

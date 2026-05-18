@@ -25,6 +25,9 @@ lerna-debug.log*
 # Local / secrets
 *.local
 
+# Uploaded files (gép képek stb.)
+apps/api/uploads/
+
 # Test & coverage
 coverage/
 .nyc_output/

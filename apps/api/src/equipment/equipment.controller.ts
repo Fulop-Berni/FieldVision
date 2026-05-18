@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   DefaultValuePipe,
@@ -10,61 +11,138 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { AuthService } from '../auth/auth.service';
+import { AuthedRequest, JwtAuthGuard } from '../auth/jwt.guard';
 import { CreateEquipmentDto } from './dto/create-equipment.dto';
 import { LogUtilizationDto } from './dto/log-utilization.dto';
 import { UpdateEquipmentDto } from './dto/update-equipment.dto';
 import { EquipmentService } from './equipment.service';
 
+@UseGuards(JwtAuthGuard)
 @Controller('equipment')
 export class EquipmentController {
-  constructor(private readonly service: EquipmentService) {}
+  constructor(
+    private readonly service: EquipmentService,
+    private readonly auth: AuthService,
+  ) {}
+
+  private me(req: AuthedRequest) {
+    return this.auth.findEntityById(req.user!.sub);
+  }
 
   @Get()
-  list(@Query('status') status?: string) {
-    return this.service.list(status);
+  async list(@Req() req: AuthedRequest, @Query('status') status?: string) {
+    const u = await this.me(req);
+    return this.service.list(u, status);
   }
 
   @Get('stats')
-  stats() {
-    return this.service.stats();
+  async stats(@Req() req: AuthedRequest) {
+    const u = await this.me(req);
+    return this.service.stats(u);
   }
 
   @Get('utilization')
-  utilization(
+  async utilization(
+    @Req() req: AuthedRequest,
     @Query('days', new DefaultValuePipe(7), ParseIntPipe) days: number,
   ) {
-    return this.service.utilization(days);
+    const u = await this.me(req);
+    return this.service.utilization(u, days);
   }
 
   @Get(':id')
-  getOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.getOne(id);
+  async getOne(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.getOne(u, id);
   }
 
   @Post()
-  create(@Body() dto: CreateEquipmentDto) {
-    return this.service.create(dto);
+  async create(@Req() req: AuthedRequest, @Body() dto: CreateEquipmentDto) {
+    const u = await this.me(req);
+    return this.service.create(u, dto);
   }
 
   @Patch(':id')
-  update(
+  async update(
+    @Req() req: AuthedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateEquipmentDto,
   ) {
-    return this.service.update(id, dto);
+    const u = await this.me(req);
+    return this.service.update(u, id, dto);
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.remove(id);
+  async remove(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.remove(u, id);
   }
 
   @Post(':id/utilization')
-  logUtilization(
+  async logUtilization(
+    @Req() req: AuthedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: LogUtilizationDto,
   ) {
-    return this.service.logUtilization(id, dto);
+    const u = await this.me(req);
+    return this.service.logUtilization(u, id, dto);
+  }
+
+  @Post(':id/image')
+  @UseInterceptors(
+    FileInterceptor('image', {
+      limits: { fileSize: 8 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        const m = file.mimetype;
+        const ok =
+          m === 'image/jpeg' ||
+          m === 'image/png' ||
+          m === 'image/webp' ||
+          m === 'image/gif' ||
+          m === 'image/jpg';
+        if (!ok) {
+          return cb(
+            new BadRequestException(
+              'Csak kép: JPEG, PNG, WebP vagy GIF.',
+            ) as Error,
+            false,
+          );
+        }
+        return cb(null, true);
+      },
+    }),
+  )
+  async uploadImage(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Feltöltendő: image mező, max 8 MB.');
+    }
+    const u = await this.me(req);
+    return this.service.attachImage(u, id, file);
+  }
+
+  @Delete(':id/image')
+  async deleteImage(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.detachImage(u, id);
   }
 }
