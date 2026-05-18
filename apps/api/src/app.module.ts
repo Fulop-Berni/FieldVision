@@ -7,6 +7,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { User } from './auth/user.entity';
+import { WorkerInvite } from './auth/worker-invite.entity';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { Equipment } from './equipment/equipment.entity';
 import { EquipmentModule } from './equipment/equipment.module';
@@ -18,9 +19,12 @@ import { FieldHistoryEntry } from './field/field-history.entity';
 import { FieldModule } from './field/field.module';
 import { Field } from './field/field.entity';
 import { GeocodingModule } from './geocoding/geocoding.module';
+import { Notification } from './notifications/notification.entity';
+import { NotificationsModule } from './notifications/notifications.module';
 import { Operation } from './operation/operation.entity';
 import { OperationModule } from './operation/operation.module';
 import { WeatherModule } from './weather/weather.module';
+import { WorkersModule } from './workers/workers.module';
 
 @Module({
   imports: [
@@ -45,6 +49,8 @@ import { WeatherModule } from './weather/weather.module';
           Operation,
           Activity,
           User,
+          WorkerInvite,
+          Notification,
         ],
         synchronize: true,
       }),
@@ -56,6 +62,8 @@ import { WeatherModule } from './weather/weather.module';
     FieldModule,
     EquipmentModule,
     OperationModule,
+    NotificationsModule,
+    WorkersModule,
     DashboardModule,
     WeatherModule,
   ],
