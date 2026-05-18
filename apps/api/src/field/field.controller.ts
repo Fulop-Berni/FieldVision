@@ -7,54 +7,85 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
+import { AuthService } from '../auth/auth.service';
+import { AuthedRequest, JwtAuthGuard } from '../auth/jwt.guard';
 import { CreateFieldHistoryDto } from './dto/create-history.dto';
 import { CreateFieldDto } from './dto/create-field.dto';
 import { UpdateFieldDto } from './dto/update-field.dto';
 import { FieldService } from './field.service';
 
+@UseGuards(JwtAuthGuard)
 @Controller('fields')
 export class FieldController {
-  constructor(private readonly service: FieldService) {}
+  constructor(
+    private readonly service: FieldService,
+    private readonly auth: AuthService,
+  ) {}
+
+  private me(req: AuthedRequest) {
+    return this.auth.findEntityById(req.user!.sub);
+  }
 
   @Get()
-  list() {
-    return this.service.list();
+  async list(@Req() req: AuthedRequest) {
+    const u = await this.me(req);
+    return this.service.list(u);
   }
 
   @Get(':id')
-  detail(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.detail(id);
+  async detail(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.detail(u, id);
   }
 
   @Post()
-  create(@Body() dto: CreateFieldDto) {
-    return this.service.create(dto);
+  async create(@Req() req: AuthedRequest, @Body() dto: CreateFieldDto) {
+    const u = await this.me(req);
+    return this.service.create(u, dto);
   }
 
   @Patch(':id')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateFieldDto) {
-    return this.service.update(id, dto);
+  async update(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateFieldDto,
+  ) {
+    const u = await this.me(req);
+    return this.service.update(u, id, dto);
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.remove(id);
+  async remove(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const u = await this.me(req);
+    return this.service.remove(u, id);
   }
 
   @Post(':id/history')
-  addHistory(
+  async addHistory(
+    @Req() req: AuthedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateFieldHistoryDto,
   ) {
-    return this.service.addHistory(id, dto);
+    const u = await this.me(req);
+    return this.service.addHistory(u, id, dto);
   }
 
   @Delete(':id/history/:entryId')
-  removeHistory(
+  async removeHistory(
+    @Req() req: AuthedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('entryId', ParseUUIDPipe) entryId: string,
   ) {
-    return this.service.removeHistory(id, entryId);
+    const u = await this.me(req);
+    return this.service.removeHistory(u, id, entryId);
   }
 }

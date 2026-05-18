@@ -9,10 +9,13 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/jwt.guard';
 import { ActivityService } from './activity.service';
 import { CreateActivityDto } from './dto/create-activity.dto';
 
+@UseGuards(JwtAuthGuard)
 @Controller('activity')
 export class ActivityController {
   constructor(private readonly service: ActivityService) {}

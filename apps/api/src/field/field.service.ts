@@ -4,8 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { ActivityService } from '../activity/activity.service';
+import { effectiveOwnerId } from '../auth/scope';
+import { User } from '../auth/user.entity';
 import { FieldInputStereo70 } from '../field-geometry/field-input-stereo70.entity';
 import type { Wgs84GeoJson } from '../field-geometry/geojson.types';
 import { CreateFieldHistoryDto } from './dto/create-history.dto';
@@ -112,17 +114,23 @@ export class FieldService {
     };
   }
 
-  async list(): Promise<FieldSummary[]> {
+  async list(user: User): Promise<FieldSummary[]> {
+    const scope = effectiveOwnerId(user);
     const rows = await this.fieldRepo.find({
+      where: [{ ownerId: scope }, { ownerId: IsNull() }],
       order: { createdAt: 'DESC' },
       relations: { geometry: { wgs84Geometry: true } },
     });
     return rows.map((r) => this.toSummary(r));
   }
 
-  async detail(id: string): Promise<FieldDetail> {
+  async detail(user: User, id: string): Promise<FieldDetail> {
+    const scope = effectiveOwnerId(user);
     const row = await this.fieldRepo.findOne({
-      where: { id },
+      where: [
+        { id, ownerId: scope },
+        { id, ownerId: IsNull() },
+      ],
       relations: {
         geometry: { wgs84Geometry: true },
         history: true,
@@ -147,7 +155,7 @@ export class FieldService {
     return g;
   }
 
-  async create(dto: CreateFieldDto): Promise<FieldDetail> {
+  async create(user: User, dto: CreateFieldDto): Promise<FieldDetail> {
     const geometry = await this.resolveGeometry(dto.geometryInputId);
     const row = this.fieldRepo.create({
       name: dto.name.trim(),
@@ -168,6 +176,7 @@ export class FieldService {
       weatherNote: dto.weatherNote ?? null,
       soilNote: dto.soilNote ?? null,
       geometry,
+      ownerId: effectiveOwnerId(user),
     });
     const saved = await this.fieldRepo.save(row);
     await this.activity.log(
@@ -175,12 +184,20 @@ export class FieldService {
       `${saved.name} — ${saved.cropType}`,
       'field',
     );
-    return this.detail(saved.id);
+    return this.detail(user, saved.id);
   }
 
-  async update(id: string, dto: UpdateFieldDto): Promise<FieldDetail> {
+  async update(
+    user: User,
+    id: string,
+    dto: UpdateFieldDto,
+  ): Promise<FieldDetail> {
+    const scope = effectiveOwnerId(user);
     const row = await this.fieldRepo.findOne({
-      where: { id },
+      where: [
+        { id, ownerId: scope },
+        { id, ownerId: IsNull() },
+      ],
       relations: { geometry: true },
     });
     if (!row) {
@@ -214,11 +231,20 @@ export class FieldService {
       );
     }
     await this.fieldRepo.save(row);
-    return this.detail(id);
+    return this.detail(user, id);
   }
 
-  async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const row = await this.fieldRepo.findOne({ where: { id } });
+  async remove(
+    user: User,
+    id: string,
+  ): Promise<{ deleted: true; id: string }> {
+    const scope = effectiveOwnerId(user);
+    const row = await this.fieldRepo.findOne({
+      where: [
+        { id, ownerId: scope },
+        { id, ownerId: IsNull() },
+      ],
+    });
     if (!row) {
       throw new NotFoundException(`Nincs ilyen terület: ${id}`);
     }
@@ -232,10 +258,17 @@ export class FieldService {
   }
 
   async addHistory(
+    user: User,
     fieldId: string,
     dto: CreateFieldHistoryDto,
   ): Promise<FieldHistoryEntry> {
-    const field = await this.fieldRepo.findOne({ where: { id: fieldId } });
+    const scope = effectiveOwnerId(user);
+    const field = await this.fieldRepo.findOne({
+      where: [
+        { id: fieldId, ownerId: scope },
+        { id: fieldId, ownerId: IsNull() },
+      ],
+    });
     if (!field) {
       throw new NotFoundException(`Nincs ilyen terület: ${fieldId}`);
     }
@@ -249,30 +282,41 @@ export class FieldService {
   }
 
   async removeHistory(
+    user: User,
     fieldId: string,
     entryId: string,
   ): Promise<{ deleted: true; id: string }> {
+    const scope = effectiveOwnerId(user);
     const entry = await this.historyRepo.findOne({
       where: { id: entryId },
       relations: { field: true },
     });
-    if (!entry || entry.field.id !== fieldId) {
+    if (
+      !entry ||
+      entry.field.id !== fieldId ||
+      (entry.field.ownerId !== null && entry.field.ownerId !== scope)
+    ) {
       throw new NotFoundException(`Nincs ilyen előzmény: ${entryId}`);
     }
     await this.historyRepo.remove(entry);
     return { deleted: true, id: entryId };
   }
 
-  countAll(): Promise<number> {
-    return this.fieldRepo.count();
+  countAll(user: User): Promise<number> {
+    const scope = effectiveOwnerId(user);
+    return this.fieldRepo.count({
+      where: [{ ownerId: scope }, { ownerId: IsNull() }],
+    });
   }
 
-  async sumYieldEstTons(): Promise<number> {
+  async sumYieldEstTons(user: User): Promise<number> {
     // yield_est is free-text ("7,2 t/ha") — best-effort numeric extraction for the dashboard.
+    const scope = effectiveOwnerId(user);
     const rows = await this.fieldRepo
       .createQueryBuilder('f')
       .select(['f.yield_est AS yield_est', 'f.size_ha AS size_ha'])
       .where('f.yield_est IS NOT NULL')
+      .andWhere('(f.owner_id = :scope OR f.owner_id IS NULL)', { scope })
       .getRawMany<{ yield_est: string | null; size_ha: string | null }>();
     let total = 0;
     for (const r of rows) {

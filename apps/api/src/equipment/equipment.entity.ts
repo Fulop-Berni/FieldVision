@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -52,6 +53,11 @@ export class Equipment {
     nullable: true,
   })
   valueEur: string | null;
+
+  /** Tenant scope: the owner this equipment belongs to (NULL = legacy/shared). */
+  @Index()
+  @Column({ name: 'owner_id', type: 'uuid', nullable: true })
+  ownerId: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

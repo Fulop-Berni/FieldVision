@@ -7,6 +7,7 @@ export type AuthUser = {
   email: string
   name: string
   role: UserRole
+  ownerId: string | null
   placeLabel: string | null
   placeLat: number | null
   placeLng: number | null

@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   OneToMany,
   OneToOne,
@@ -81,6 +82,11 @@ export class Field {
 
   @Column({ name: 'soil_note', type: 'text', nullable: true })
   soilNote: string | null;
+
+  /** Tenant scope: the owner this field belongs to (NULL = legacy/shared). */
+  @Index()
+  @Column({ name: 'owner_id', type: 'uuid', nullable: true })
+  ownerId: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
