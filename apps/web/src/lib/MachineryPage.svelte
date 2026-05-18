@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import {
-    deleteEquipment,
     getFleetStats,
     getUtilization,
     listEquipment,
+    resolveEquipmentImageUrl,
     type EquipmentStatus,
     type EquipmentSummary,
     type FleetStats,
@@ -18,7 +18,6 @@
   let utilization = $state<UtilizationRow[]>([])
   let loading = $state(true)
   let err = $state<string | null>(null)
-  let deleting = $state<string | null>(null)
   let dialogOpen = $state(false)
 
   async function refresh(): Promise<void> {
@@ -51,19 +50,6 @@
       items = await listEquipment(next === 'all' ? undefined : next)
     } catch (e) {
       err = (e as Error).message
-    }
-  }
-
-  async function onDelete(eq: EquipmentSummary): Promise<void> {
-    if (!confirm(`Törlöd: „${eq.name}”?`)) return
-    deleting = eq.id
-    try {
-      await deleteEquipment(eq.id)
-      await refresh()
-    } catch (e) {
-      err = (e as Error).message
-    } finally {
-      deleting = null
     }
   }
 
@@ -148,40 +134,24 @@
       {:else}
         <div class="mp-grid">
           {#each items as eq (eq.id)}
-            <article class="mp-card">
-              {#if eq.imageUrl}
-                <div class="mp-img-wrap">
-                  <img src={eq.imageUrl} alt="" class="mp-img" loading="lazy" />
-                </div>
-              {/if}
-              <div class="mp-card-body">
-                <div class="mp-card-top">
-                  <h2 class="mp-name">{eq.name}</h2>
-                  <span class="mp-st {statusClass(eq.status)}">{eq.statusLabel}</span>
-                </div>
-                {#if eq.specs}
-                  <p class="mp-specs">{eq.specs}</p>
+            <a class="mp-card" href="/machinery/{eq.id}">
+              <div class="mp-img-wrap">
+                {#if eq.imageUrl}
+                  <img
+                    src={resolveEquipmentImageUrl(eq.imageUrl) ?? ''}
+                    alt=""
+                    class="mp-img"
+                    loading="lazy"
+                  />
+                {:else}
+                  <div class="mp-img-empty">Nincs kép</div>
                 {/if}
-                {#if eq.assigned}
-                  <p class="mp-assign">Hozzárendelve: terület <strong>{eq.assigned.name}</strong></p>
-                {/if}
-                {#if eq.alert}
-                  <p class="mp-alert">⚠ {eq.alert}</p>
-                {/if}
-                <div class="mp-card-actions">
-                  <button type="button" class="mp-mini" disabled>Részletek</button>
-                  <button type="button" class="mp-mini" disabled>Szerkesztés</button>
-                  <button
-                    type="button"
-                    class="mp-mini mp-mini--danger"
-                    onclick={() => onDelete(eq)}
-                    disabled={deleting === eq.id}
-                  >
-                    {deleting === eq.id ? 'Törlés…' : 'Törlés'}
-                  </button>
-                </div>
               </div>
-            </article>
+              <div class="mp-card-foot">
+                <h2 class="mp-name">{eq.name}</h2>
+                <span class="mp-st {statusClass(eq.status)}">{eq.statusLabel}</span>
+              </div>
+            </a>
           {/each}
         </div>
       {/if}
@@ -328,7 +298,7 @@
 
   .mp-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
     gap: 1rem;
   }
 
@@ -344,48 +314,74 @@
   }
 
   .mp-card {
+    display: flex;
+    flex-direction: column;
     background: #fff;
     border: 1px solid #e2e8f0;
     border-radius: 12px;
     overflow: hidden;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    display: flex;
-    flex-direction: column;
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease,
+      transform 120ms ease;
+  }
+
+  .mp-card:hover {
+    border-color: #cbd5e0;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+    transform: translateY(-1px);
+  }
+
+  .mp-card:focus-visible {
+    outline: 2px solid #3182ce;
+    outline-offset: 2px;
   }
 
   .mp-img-wrap {
     aspect-ratio: 16 / 10;
-    overflow: hidden;
     background: #edf2f7;
+    overflow: hidden;
   }
 
   .mp-img {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
   }
 
-  .mp-card-body {
-    padding: 0.85rem 1rem 1rem;
-    flex: 1;
+  .mp-img-empty {
+    width: 100%;
+    height: 100%;
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #a0aec0;
+    font-size: 0.78rem;
+    font-weight: 600;
   }
 
-  .mp-card-top {
+  .mp-card-foot {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.35rem;
+    gap: 0.65rem;
+    padding: 0.75rem 1rem 0.85rem;
   }
 
   .mp-name {
     margin: 0;
-    font-size: 0.92rem;
+    font-size: 0.95rem;
     font-weight: 700;
     color: #1a202c;
     line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mp-st {
@@ -409,67 +405,6 @@
   .mp-st--maint {
     background: #feebc8;
     color: #9c4221;
-  }
-
-  .mp-specs {
-    margin: 0;
-    font-size: 0.8rem;
-    color: #718096;
-  }
-
-  .mp-assign {
-    margin: 0.45rem 0 0;
-    font-size: 0.78rem;
-    color: #744210;
-    background: #fefcbf;
-    padding: 0.35rem 0.5rem;
-    border-radius: 6px;
-  }
-
-  .mp-alert {
-    margin: 0.45rem 0 0;
-    font-size: 0.78rem;
-    color: #c53030;
-    font-weight: 600;
-  }
-
-  .mp-card-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 0.35rem;
-    margin-top: auto;
-    padding-top: 0.65rem;
-  }
-
-  .mp-mini {
-    font: inherit;
-    font-size: 0.72rem;
-    font-weight: 600;
-    padding: 0.35rem 0.25rem;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    background: #fff;
-    cursor: pointer;
-    color: #4a5568;
-  }
-
-  .mp-mini:hover:not(:disabled) {
-    border-color: #cbd5e0;
-  }
-
-  .mp-mini:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .mp-mini--danger {
-    color: #c53030;
-    border-color: #fed7d7;
-  }
-
-  .mp-mini--danger:hover:not(:disabled) {
-    background: #fff5f5;
-    border-color: #feb2b2;
   }
 
   .mp-chart-card {
