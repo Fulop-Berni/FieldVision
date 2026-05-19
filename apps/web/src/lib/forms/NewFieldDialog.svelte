@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import './formStyles.css'
   import Modal from './Modal.svelte'
   import { createField, type CreateFieldPayload, type FieldDetail } from '../fieldsApi'
-  import { CROP_STYLE, type CropKey } from '../demoData'
+  import { listCropTypes, type CropTypeSummary } from '../cropTypesApi'
+  import { BUILTIN_CROPS } from '../builtinTypes'
 
   type Props = {
     open: boolean
@@ -15,7 +17,7 @@
   let { open, onClose, onCreated, geometryInputId, initialName }: Props = $props()
 
   let name = $state('')
-  let cropKey = $state<CropKey>('wheat')
+  let cropKey = $state<string>('wheat')
   let cropType = $state('Búza')
   let sizeHa = $state('')
   let status = $state('Aktív')
@@ -23,11 +25,34 @@
   let busy = $state(false)
   let err = $state<string | null>(null)
 
+  // Built-ins are immediately available; the server list will replace this
+  // once /crop-types returns (it includes built-ins + the owner's custom rows).
+  let cropTypes = $state<CropTypeSummary[]>(
+    BUILTIN_CROPS.map((b) => ({
+      id: `builtin:${b.key}`,
+      key: b.key,
+      label: b.label,
+      color: b.color,
+      builtin: true,
+      createdAt: null,
+    })),
+  )
+
+  onMount(() => {
+    void listCropTypes()
+      .then((list) => {
+        cropTypes = list
+      })
+      .catch(() => {
+        /* keep built-ins fallback */
+      })
+  })
+
   $effect(() => {
     if (open) {
       name = initialName ?? ''
       cropKey = 'wheat'
-      cropType = CROP_STYLE.wheat.label
+      cropType = cropTypes.find((c) => c.key === 'wheat')?.label ?? 'Búza'
       sizeHa = ''
       status = 'Aktív'
       farmName = ''
@@ -36,9 +61,10 @@
     }
   })
 
-  function onCropKeyChange(next: CropKey) {
+  function onCropKeyChange(next: string) {
     cropKey = next
-    cropType = CROP_STYLE[next].label
+    const match = cropTypes.find((c) => c.key === next)
+    if (match) cropType = match.label
   }
 
   async function submit(e: SubmitEvent) {
@@ -51,10 +77,11 @@
     }
     busy = true
     try {
+      const fallbackLabel = cropTypes.find((c) => c.key === cropKey)?.label ?? cropKey
       const payload: CreateFieldPayload = {
         name: name.trim(),
         cropKey,
-        cropType: cropType.trim() || CROP_STYLE[cropKey].label,
+        cropType: cropType.trim() || fallbackLabel,
         sizeHa: sizeHa.trim() ? Number.parseFloat(sizeHa.replace(',', '.')) : 0,
         status: status.trim() || 'Aktív',
         farmName: farmName.trim() || undefined,
@@ -87,10 +114,10 @@
         <span>Növény típus</span>
         <select
           value={cropKey}
-          onchange={(e) => onCropKeyChange(e.currentTarget.value as CropKey)}
+          onchange={(e) => onCropKeyChange(e.currentTarget.value)}
         >
-          {#each Object.entries(CROP_STYLE) as [k, v] (k)}
-            <option value={k}>{v.label}</option>
+          {#each cropTypes as c (c.key)}
+            <option value={c.key}>{c.label}</option>
           {/each}
         </select>
       </label>

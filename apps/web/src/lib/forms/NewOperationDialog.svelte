@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import './formStyles.css'
   import Modal from './Modal.svelte'
   import {
@@ -6,8 +7,12 @@
     type CreateOperationPayload,
     type OperationPriority,
     type OperationSummary,
-    type OperationType,
   } from '../operationsApi'
+  import {
+    listOperationTypes,
+    type OperationTypeSummary,
+  } from '../operationTypesApi'
+  import { BUILTIN_OPERATIONS } from '../builtinTypes'
   import type { FieldSummary } from '../fieldsApi'
 
   type Props = {
@@ -19,16 +24,20 @@
 
   let { open, onClose, onCreated, fields }: Props = $props()
 
-  const TYPE_LABELS: Record<OperationType, string> = {
-    sowing: 'Vetés',
-    fertilizing: 'Trágyázás',
-    irrigation: 'Öntözés',
-    harvesting: 'Aratás',
-    pesticide: 'Növényvédő',
-  }
+  // Built-ins as instant fallback; replaced by the server response on mount.
+  let opTypes = $state<OperationTypeSummary[]>(
+    BUILTIN_OPERATIONS.map((b) => ({
+      id: `builtin:${b.key}`,
+      key: b.key,
+      label: b.label,
+      color: b.color,
+      builtin: true,
+      createdAt: null,
+    })),
+  )
 
   let title = $state('')
-  let type = $state<OperationType>('sowing')
+  let type = $state<string>('sowing')
   let fieldId = $state('')
   let crop = $state('')
   let dayStr = $state('')
@@ -39,10 +48,20 @@
   let busy = $state(false)
   let err = $state<string | null>(null)
 
+  onMount(() => {
+    void listOperationTypes()
+      .then((list) => {
+        opTypes = list
+      })
+      .catch(() => {
+        /* keep built-ins fallback */
+      })
+  })
+
   $effect(() => {
     if (open) {
       title = ''
-      type = 'sowing'
+      type = opTypes[0]?.key ?? 'sowing'
       fieldId = ''
       crop = ''
       const now = new Date()
@@ -74,10 +93,11 @@
     }
     busy = true
     try {
+      const label = opTypes.find((t) => t.key === type)?.label ?? type
       const payload: CreateOperationPayload = {
         title: title.trim(),
         type,
-        typeLabel: TYPE_LABELS[type],
+        typeLabel: label,
         fieldId: fieldId || undefined,
         crop: crop.trim() || undefined,
         startAt: buildIso(dayStr, startTime),
@@ -111,8 +131,8 @@
       <label class="fv-form-row">
         <span>Típus</span>
         <select bind:value={type}>
-          {#each Object.entries(TYPE_LABELS) as [k, label] (k)}
-            <option value={k}>{label}</option>
+          {#each opTypes as t (t.key)}
+            <option value={t.key}>{t.label}</option>
           {/each}
         </select>
       </label>

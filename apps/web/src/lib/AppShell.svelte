@@ -18,6 +18,7 @@
     | 'machinery'
     | 'operations'
     | 'workers'
+    | 'tipusok'
 
   const activeNav = $derived.by((): NavId => {
     if (path.startsWith('/map')) return 'map'
@@ -25,6 +26,7 @@
     if (path.startsWith('/machinery')) return 'machinery'
     if (path.startsWith('/operations')) return 'operations'
     if (path.startsWith('/workers')) return 'workers'
+    if (path.startsWith('/tipusok')) return 'tipusok'
     return 'dashboard'
   })
 
@@ -43,6 +45,12 @@
         href: '/workers',
         label: 'Munkások',
         icon: '👥',
+      })
+      base.push({
+        id: 'tipusok',
+        href: '/tipusok',
+        label: 'Típusok',
+        icon: '◆',
       })
     }
     return base

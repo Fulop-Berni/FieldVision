@@ -1,11 +1,10 @@
 import { apiFetch } from './apiBase'
 
-export type OperationType =
-  | 'sowing'
-  | 'fertilizing'
-  | 'irrigation'
-  | 'harvesting'
-  | 'pesticide'
+/**
+ * Operation type keys are free strings — built-ins live in `builtinTypes.ts`
+ * and custom per-owner ones are managed via /operation-types.
+ */
+export type OperationType = string
 
 export type OperationPriority = 'low' | 'med' | 'high'
 
