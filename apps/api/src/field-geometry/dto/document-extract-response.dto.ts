@@ -1,4 +1,4 @@
-/** Szegmenssor, megegyezik a front `SegmentRowData` + JSON-kulcsok */
+/** Segment row — matches the web client's `SegmentRowData` JSON keys. */
 export type DocumentExtractRowDto = {
   punctInceput: string;
   startE: string;
@@ -8,7 +8,7 @@ export type DocumentExtractRowDto = {
   endN: string;
 };
 
-/** "Date referitoare la teren" + lapfej. Minden mező opcionális — ha nincs az adott lapon, null. */
+/** `Date referitoare la teren` + page header. Every field is optional — null when missing on the page. */
 export type DocumentExtractMetaDto = {
   cadastralNo?: string | null;
   landBookNo?: string | null;

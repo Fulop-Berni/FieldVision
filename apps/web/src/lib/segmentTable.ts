@@ -20,7 +20,7 @@ function closeEnough(a: [number, number], b: [number, number]): boolean {
   return Math.abs(a[0] - b[0]) < EPS && Math.abs(a[1] - b[1]) < EPS
 }
 
-/** Szegmens-sorokból (Carte Funciară — Lungime segmente) zárt poligon gyűrű, E/N (X/Y) Stereo 70. */
+/** Build a closed Stereo 70 polygon ring (E/N i.e. X/Y) from Carte Funciară "Lungime segmente" rows. */
 export function segmentRowsToRing(rows: SegmentRowData[]): SegmentRingResult {
   type Parsed = { pi: number; e1: number; n1: number; e2: number; n2: number }
   const parsedRows: Parsed[] = []
@@ -86,9 +86,9 @@ export function segmentLengthM(e1: number, n1: number, e2: number, n2: number): 
 }
 
 /**
- * Stereo 70 koordináta megjelenítése román/európai formában (pont = ezres elválasztó,
- * vessző = tizedes), pl. `431548.951` → `431.548,951`. Ha az érték nem értelmezhető,
- * az eredeti string megy vissza, hogy a felhasználó tudja javítani.
+ * Format a Stereo 70 coordinate in Romanian/European notation (period = thousands,
+ * comma = decimal), e.g. `431548.951` → `431.548,951`. Unparseable input is returned
+ * as-is so the user can correct it in place.
  */
 export function formatStereoEuropean(raw: string): string {
   const v = parseStereoNumber(raw)
@@ -104,7 +104,7 @@ export function formatStereoEuropean(raw: string): string {
   return `${sign}${grouped},${fracStr}`
 }
 
-/** Szegmens hosszának megjelenítése: `193.7` → `193,7 m`. */
+/** Format a segment length in European notation: `193.7` → `193,7 m`. */
 export function formatLengthEuropean(meters: number, decimals = 1): string {
   if (!Number.isFinite(meters)) return '—'
   const sign = meters < 0 ? '-' : ''
@@ -134,9 +134,10 @@ const E_N_SPLIT = 520_000
 const CHAIN_TOL = 1.0
 
 /**
- * Szöveges export: soronként 6+ mező — punct început, X, Y, punct sfârșit, X, Y [, hossz].
- * Vagy régi formátum: csak E N sorok poligonhoz (nem tölti a táblát).
- * Harmadik: OCR-puffadt Lungime — váltogató 2 N / 2 E sor, „2] 431,… 3[ 431,…| 19,3” műfaj.
+ * Text → segment rows; tolerant of three known input shapes:
+ *  1. Strict Lungime export: 6+ fields per line — `punct început, X, Y, punct sfârșit, X, Y[, length]`.
+ *  2. Legacy: plain `E N` lines for a polygon (doesn't populate the segment table).
+ *  3. OCR-mangled Lungime: alternating two-N / two-E lines like `2] 431,… 3[ 431,…| 19,3`.
  */
 export function tryParseSegmentRowsFromText(text: string): SegmentRowData[] | null {
   const strict = tryParseSegmentRowsFromTextStrict(text)
@@ -190,7 +191,7 @@ function feq(a: number, b: number): boolean {
   return Math.abs(a - b) < CHAIN_TOL
 }
 
-/** Egy sorból koordináta jellegű értékek (segment hossz < ~2 km kiszűrve) */
+/** Extract coord-shaped numbers from a single line; segment lengths under ~2 km are filtered out. */
 function extractBigCoordsFromLine(line: string): number[] {
   const cleaned = line
     .replaceAll('|', ' ')
@@ -211,8 +212,8 @@ function extractBigCoordsFromLine(line: string): number[] {
 }
 
 /**
- * Két 400–500 k (E) vagy 520 k+ (N) pár felismerése.
- * (Románia Stereo 70: a példán E ~ 431, N ~ 544.)
+ * Classify a two-number line as either an east-east pair (400-500k) or a north-north pair (520k+).
+ * (Romanian Stereo 70 typically lands around E ~ 431k, N ~ 544k.)
  */
 function classTwoCoordLine(a: number, b: number): 'ee' | 'nn' | null {
   if (a < COORD_LO || b < COORD_LO) return null
@@ -313,7 +314,7 @@ function tryParseLungimeOcrNNEE(text: string): SegmentRowData[] | null {
   return rows
 }
 
-/** 10–2000 m tipikus; csak tizedes jelekkel, hogy „431” pontszám/ezres ne legyen hossz */
+/** Typical 10–2000 m; requires an explicit decimal mark so plain `431` isn't misread as a length. */
 function isLikelySegmentLengthMeters(token: string): boolean {
   if (isSmallPointId(token)) return false
   const t = token.replace(/^[=~]/, '')
@@ -335,8 +336,9 @@ function isStereoishCoordValue(n: number): boolean {
 }
 
 /**
- * Tördelt OCR: egész dokumentum tokenjein csúszó ablak
- * (Punct început, E, N, Punct sfârșit, E, N). Opcionális „Lungime (m)” a sor végén vagy n1–p2 között.
+ * Fragmented OCR: sliding window over all tokens in the document, looking for
+ * (Punct început, E, N, Punct sfârșit, E, N). An optional "Lungime (m)" may appear at
+ * the end of the row or between n1 and p2.
  */
 function tryParseSegmentRowsFuzzyTokenWalk(text: string): SegmentRowData[] | null {
   const tokens = tokenizeSegmentOcrText(text)
@@ -478,7 +480,7 @@ function tryFirstSegmentAt(tokens: string[], start: number): SegmentAt | null {
 }
 
 /**
- * Soronként 6+ token „p1 e1 n1 p2 e2 n2 [hossz]” — egy hosszú sorból több szegmens.
+ * Per-line: 6+ tokens `p1 e1 n1 p2 e2 n2 [length]` — a single long line may carry multiple segments.
  */
 function tryParseSegmentRowsFuzzyByLines(text: string): SegmentRowData[] | null {
   const lines = text.split(/\r?\n/)
@@ -525,7 +527,7 @@ function fmtStereoCoord(x: number): string {
   return x.toFixed(3)
 }
 
-/** Zárt Stereo 70 gyűrű → Lungime segmente sorok (berajzolt / importált poligon). */
+/** Closed Stereo 70 ring → Lungime segmente rows (for drawn or imported polygons). */
 export function stereoRingToSegmentRows(ring: [number, number][]): SegmentRowData[] {
   if (ring.length < 3) return []
   let pts = [...ring]

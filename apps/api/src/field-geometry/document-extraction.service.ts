@@ -57,7 +57,12 @@ const META_KEY_ALIASES: Record<keyof DocumentExtractMetaDto, string[]> = {
   landBookNo: ['landBookNo', 'land_book_no', 'carteFunciara', 'carte_funciara'],
   locality: ['locality', 'comuna', 'oras', 'municipiu'],
   surfaceMp: ['surfaceMp', 'surface_mp', 'suprafata', 'suprafataMp'],
-  category: ['category', 'categorie', 'categorieFolosinta', 'categorie_folosinta'],
+  category: [
+    'category',
+    'categorie',
+    'categorieFolosinta',
+    'categorie_folosinta',
+  ],
   intravilan: ['intravilan', 'intraVilan', 'intra_vilan'],
   parcel: ['parcel', 'parcela', 'parcelă'],
   tarla: ['tarla'],

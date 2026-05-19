@@ -1,5 +1,6 @@
 /**
- * Elmentett földek: ha van VITE_API_URL → POST/GET a Nest API-n; különben localStorage.
+ * Saved fields client: if VITE_API_URL is set, POST/GET against the Nest API and mirror to
+ * localStorage; otherwise operate on localStorage only with `local-<uuid>` IDs.
  */
 
 export type SavedFieldSummary = {
@@ -58,7 +59,7 @@ function mapStereo70Row(row: {
   }
 }
 
-/** API + böngészős lista; azonos id-nél az API változata él (szerver az igaz). */
+/** Merge API + localStorage lists; on id collision the API row wins (server is the source of truth). */
 function mergeSavedLists(
   apiRows: SavedFieldSummary[],
   localRows: SavedFieldSummary[],

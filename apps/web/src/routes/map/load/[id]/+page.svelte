@@ -1,1 +1,1 @@
-<!-- /map/load/[id] — a térkép a szülő +layout-ban van -->
+<!-- /map/load/[id] — the map is rendered by the parent +layout; this page is intentionally empty. -->

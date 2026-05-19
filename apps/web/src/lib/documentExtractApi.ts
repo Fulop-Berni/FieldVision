@@ -82,8 +82,9 @@ export async function dataUrlToFile(
 }
 
 /**
- * 1) Ha a szerveren be van álítva Gemini (ingyenes kvóta) vagy Ollama, az fut először;
- * 2) különben / ha az AI üres, Tesseract.
+ * Tiered extraction:
+ *  1. If the server has Gemini or Ollama configured, that runs first.
+ *  2. If neither answers (or the AI result is empty), fall back to client-side Tesseract.
  */
 export async function extractTextFromImageFilePreferAi(
   file: File,
@@ -131,7 +132,7 @@ export async function extractTextFromImageFilePreferAi(
 }
 
 /**
- * Két bélyegkép (1. / 2. lap): szeletenként ugyanaz, mint a fájlfeltöltés, majd a szövegek egymás alá fűzve.
+ * Two thumbnails (page 1 / page 2): same flow as a file upload per slot, results concatenated.
  */
 export async function extractTextFromDocumentSlots(
   photoSlots: [string | null, string | null],
@@ -223,11 +224,11 @@ export type ExtractMultiImagesResult = {
   meta: DocumentExtractMeta | null
   combinedLineText: string
   used: 'gemini' | 'ollama' | 'tesseract' | 'mixed' | 'none'
-  /** Sorok száma, amelyeket a deduplikáció dobott (csak az AI-rows úton). */
+  /** Number of rows dropped by dedupe (only counted on the AI-rows path). */
   duplicatesDropped: number
 }
 
-/** Két meta-objektum összefűzése: első nem-null érték nyer mezőnként. */
+/** Merge two meta objects field-by-field; the first non-null value wins. */
 export function mergeMeta(
   a: DocumentExtractMeta | null,
   b: DocumentExtractMeta | null,
@@ -265,9 +266,8 @@ function rowKey(r: SegmentRowData): string | null {
 }
 
 /**
- * Több lapból érkező szegmens-listák egyesítése: a numerikus (E,N) tuple alapján
- * azonos sorokat egyszer tartja meg. Az első előfordulás nyer (megőrzi az adott lap
- * `punctInceput` / `punctSfarsit` címkéit).
+ * Merge segment rows across multiple pages, deduping by the numeric (E,N) tuple.
+ * First occurrence wins (its `punctInceput` / `punctSfarsit` labels are kept).
  */
 export function mergeAndDedupeRows(
   rowsByImage: SegmentRowData[][],
@@ -294,11 +294,11 @@ export function mergeAndDedupeRows(
 }
 
 /**
- * Több okmánykép sorrendben (pl. tördelt „Lungime segmente” tábla): képenként AI/OCR,
- * majd a szegmens-sorok deduplikált egyesítése — csak a táblázat értékei.
+ * Multiple document images in order (e.g. a "Lungime segmente" table split across pages):
+ * AI/OCR per image, then dedupe-merge the segment rows. Only table values, no metadata.
  *
- * `onProgress` opcionális — minden kép feldolgozása ELŐTT meghívjuk
- * `(current, total)` 1-indexed számokkal, hogy a hívó UI haladás-jelzőt mutathasson.
+ * `onProgress` is called BEFORE each image is processed with `(current, total)` 1-indexed,
+ * so the caller UI can show a progress indicator.
  */
 export async function extractSegmentRowsFromImageFiles(
   files: File[],

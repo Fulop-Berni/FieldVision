@@ -6,8 +6,8 @@ export class CreateFieldStereo70Dto {
   crs?: string;
 
   /**
-   * Külső: gyűrűk listája. Gyűrű: legalább 3 [keleti, északi] pont (méter, Stereo70).
-   * Megegyezik a front `parseStereo70MultiText` → `rings` szerkezetével.
+   * List of rings; each ring is ≥3 [east, north] meter points in Stereo 70.
+   * Matches the web client's `parseStereo70MultiText → rings` shape.
    */
   @IsArray()
   rings: [number, number][][];

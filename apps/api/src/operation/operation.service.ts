@@ -211,7 +211,9 @@ export class OperationService {
     const scope = effectiveOwnerId(user);
     const candidateScope = effectiveOwnerId(candidate);
     if (candidateScope !== scope) {
-      throw new ForbiddenException('A megadott munkás nem a saját csapatodban van.');
+      throw new ForbiddenException(
+        'A megadott munkás nem a saját csapatodban van.',
+      );
     }
     return candidate;
   }
@@ -229,7 +231,10 @@ export class OperationService {
     }
     const field = await this.resolveField(dto.fieldId);
     const assignee = await this.resolveAssignee(user, dto.assigneeId);
-    const resolvedLabel = await this.operationTypes.resolveLabel(user, dto.type);
+    const resolvedLabel = await this.operationTypes.resolveLabel(
+      user,
+      dto.type,
+    );
     if (!resolvedLabel) {
       throw new BadRequestException(`Ismeretlen művelet típus: ${dto.type}`);
     }
@@ -271,7 +276,9 @@ export class OperationService {
   }
 
   async getOne(user: User, id: string): Promise<OperationSummary> {
-    const row = await this.scopeQb(user).andWhere('o.id = :id', { id }).getOne();
+    const row = await this.scopeQb(user)
+      .andWhere('o.id = :id', { id })
+      .getOne();
     if (!row) {
       throw new NotFoundException(`Nincs ilyen művelet: ${id}`);
     }
@@ -283,7 +290,9 @@ export class OperationService {
     id: string,
     dto: UpdateOperationDto,
   ): Promise<OperationSummary> {
-    const row = await this.scopeQb(user).andWhere('o.id = :id', { id }).getOne();
+    const row = await this.scopeQb(user)
+      .andWhere('o.id = :id', { id })
+      .getOne();
     if (!row) {
       throw new NotFoundException(`Nincs ilyen művelet: ${id}`);
     }
@@ -302,7 +311,10 @@ export class OperationService {
 
     if (dto.title !== undefined) row.title = dto.title.trim();
     if (dto.type !== undefined) {
-      const resolvedLabel = await this.operationTypes.resolveLabel(user, dto.type);
+      const resolvedLabel = await this.operationTypes.resolveLabel(
+        user,
+        dto.type,
+      );
       if (!resolvedLabel) {
         throw new BadRequestException(`Ismeretlen művelet típus: ${dto.type}`);
       }
@@ -352,7 +364,9 @@ export class OperationService {
     if (user.role === 'worker') {
       throw new ForbiddenException('Munkás nem törölhet műveletet.');
     }
-    const row = await this.scopeQb(user).andWhere('o.id = :id', { id }).getOne();
+    const row = await this.scopeQb(user)
+      .andWhere('o.id = :id', { id })
+      .getOne();
     if (!row) {
       throw new NotFoundException(`Nincs ilyen művelet: ${id}`);
     }

@@ -1,4 +1,8 @@
-import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+} from '@nestjs/common';
 
 export type PlaceMatch = {
   label: string;
@@ -92,7 +96,10 @@ export class GeocodingService {
     return out;
   }
 
-  async reverse(latRaw: string | number, lngRaw: string | number): Promise<PlaceMatch> {
+  async reverse(
+    latRaw: string | number,
+    lngRaw: string | number,
+  ): Promise<PlaceMatch> {
     const lat = typeof latRaw === 'number' ? latRaw : Number.parseFloat(latRaw);
     const lng = typeof lngRaw === 'number' ? lngRaw : Number.parseFloat(lngRaw);
     if (

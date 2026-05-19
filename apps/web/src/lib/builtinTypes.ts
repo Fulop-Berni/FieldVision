@@ -1,9 +1,9 @@
 /**
- * Beépített típuskulcsok — a szerverrel kéz-a-kézben karban tartva
- * (lásd: apps/api/src/common/builtin-types.ts).
+ * Built-in type keys — kept in sync by hand with the server
+ * (see apps/api/src/common/builtin-types.ts).
  *
- * A dropdownok ezeket a kulcsokat egyesítik az aktuális tulajdonos egyedi
- * típusaival, amiket a /crop-types és /operation-types végpontokról kérünk le.
+ * Dropdowns merge these with the current owner's custom types fetched from
+ * /crop-types and /operation-types.
  */
 
 export type BuiltinTypeDef = {

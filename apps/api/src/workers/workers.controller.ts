@@ -48,10 +48,7 @@ export class WorkersController {
   }
 
   @Post('invites')
-  async createInvite(
-    @Req() req: AuthedRequest,
-    @Body() dto: InviteWorkerDto,
-  ) {
+  async createInvite(@Req() req: AuthedRequest, @Body() dto: InviteWorkerDto) {
     const me = await this.currentUser(req);
     return this.service.createInvite(me, dto);
   }

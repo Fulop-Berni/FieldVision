@@ -103,8 +103,7 @@ export class EquipmentService {
   }
 
   async list(user: User, status?: string): Promise<EquipmentSummary[]> {
-    const baseWhere =
-      status && this.isValidStatus(status) ? { status } : {};
+    const baseWhere = status && this.isValidStatus(status) ? { status } : {};
     const rows = await this.repo.find({
       where: this.scopedWhere(user, baseWhere),
       order: { createdAt: 'DESC' },
@@ -250,10 +249,7 @@ export class EquipmentService {
     return this.getOne(user, id);
   }
 
-  async remove(
-    user: User,
-    id: string,
-  ): Promise<{ deleted: true; id: string }> {
+  async remove(user: User, id: string): Promise<{ deleted: true; id: string }> {
     const row = await this.repo.findOne({
       where: this.scopedWhere(user, { id }),
     });

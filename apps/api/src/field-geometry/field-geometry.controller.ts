@@ -22,7 +22,7 @@ export class FieldGeometryController {
     private readonly documentExtraction: DocumentExtractionService,
   ) {}
 
-  /** Új Stereo70 bevitel + azonnali WGS84 GeoJSON mentés (1:1). */
+  /** Stores a new Stereo 70 input and reprojects it to WGS84 in the same call. */
   @Post('stereo70')
   createStereo70(@Body() dto: CreateFieldStereo70Dto) {
     return this.fieldGeometryService.createFromStereo70(dto);
@@ -38,13 +38,12 @@ export class FieldGeometryController {
     return this.fieldGeometryService.findStereo70ById(id);
   }
 
-  /** WGS84 rekord + kapcsolódó Stereo70 bevitel. */
   @Get('wgs84/:id')
   getWgs84(@Param('id', ParseUUIDPipe) id: string) {
     return this.fieldGeometryService.findWgs84ById(id);
   }
 
-  /** Újra vetületi transzformáció ugyanarra a Stereo70 geometriára. */
+  /** Re-runs the Stereo70→WGS84 projection on an existing geometry (idempotent). */
   @Post('stereo70/:id/reproject')
   reproject(@Param('id', ParseUUIDPipe) id: string) {
     return this.fieldGeometryService.reprojectStereo70ToWgs84(id);
@@ -56,8 +55,9 @@ export class FieldGeometryController {
   }
 
   /**
-   * Képből (Carte funciară / szegmenttábla) — Gemini ingyenes kvóta (GEMINI_API_KEY)
-   * vagy helyi Ollama látomás modell (OLLAMA_URL). Ha nincs semmi, 200 + ok:false → kliens Tesseract.
+   * OCR a Carte Funciară / segment-length image: tries Gemini first (GEMINI_API_KEY),
+   * then a local Ollama vision model (OLLAMA_URL). If neither is configured, returns
+   * 200 with ok:false so the web client falls back to Tesseract.
    */
   @Post('document-extract')
   @UseInterceptors(

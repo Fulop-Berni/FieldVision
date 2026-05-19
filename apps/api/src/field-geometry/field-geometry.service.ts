@@ -15,7 +15,7 @@ import type { Wgs84GeoJson } from './geojson.types';
 const PROJ4_VERSION = require('proj4/package.json').version as string;
 const TRANSFORM_LIBRARY = `proj4@${PROJ4_VERSION}`;
 
-/** JSON válasz — körkörös ref nélkül (wgs84 ↔ input), különben a Nest 500-at dob. */
+/** Flat JSON response shape: the wgs84↔input ref is broken to keep Nest's serializer from infinite-looping into a 500. */
 export type Stereo70Response = {
   id: string;
   crs: string;

@@ -15,7 +15,7 @@ export class FieldInputStereo70 {
   @Column({ type: 'varchar', length: 32, default: 'EPSG:3844' })
   crs: string;
 
-  /** Külső tömb: gyűrűk; gyűrű: [E,N] párok (méter, Stereo70). */
+  /** Outer array of rings; each ring is a list of [E,N] meter pairs in Stereo 70. */
   @Column({ name: 'geometry_json', type: 'jsonb' })
   geometryJson: [number, number][][];
 

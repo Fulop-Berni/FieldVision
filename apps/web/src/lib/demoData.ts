@@ -1,7 +1,7 @@
 /**
- * Vizuális konstansok és statikus címkék.
- * Az eredeti demo táblázatok lekerültek — minden adat a Postgres-ből, a NestJS API-n keresztül érkezik
- * (lásd: lib/fieldsApi.ts, equipmentApi.ts, operationsApi.ts, dashboardApi.ts, activityApi.ts, weatherApi.ts).
+ * Visual constants and static labels.
+ * The original demo tables are gone — all data now flows from Postgres via the NestJS API
+ * (see lib/fieldsApi.ts, equipmentApi.ts, operationsApi.ts, dashboardApi.ts, activityApi.ts, weatherApi.ts).
  */
 
 export type CropKey =
@@ -24,9 +24,3 @@ export const CROP_STYLE: Record<
   fallow: { fill: 'rgba(140, 145, 155, 0.4)', stroke: '#6b7280', label: 'Borona' },
 }
 
-/** A bejelentkezett felhasználó helyettesítője — auth még nincs. */
-export const DEMO_USER = {
-  name: 'Kovács Anna',
-  role: 'Gazda',
-  initials: 'KA',
-}

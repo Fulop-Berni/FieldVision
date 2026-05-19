@@ -1,14 +1,15 @@
 /**
- * Román Stereo 70 (EPSG:3844) szöveg: soronként E, N méter (keleti, északi).
- * Carte Funciară / PDF: gyakori az ezres elválasztó és a „431.532,226” alak.
+ * Romanian Stereo 70 (EPSG:3844) text: one line per point as E, N in meters (east, north).
+ * Carte Funciară / PDF often uses European number formatting with thousand separators,
+ * e.g. `431.532,226` (period = thousands, comma = decimal).
  */
 
-/** Egy token (egy cella / szám) értelmezése — vessző/pont ezres és tizedes kezelése */
+/** Parses a single token (cell / number) handling European thousand/decimal separators. */
 export function parseStereoNumber(raw: string): number | null {
   let s = raw.trim().replace(/\u00a0/g, '')
   if (!s) return null
 
-  // OCR elvesz tizedespontot: 9 jegy „431532226” → 431532.226 (m); 8 jegyűnél nem találgatunk
+  // OCR sometimes drops the decimal point: 9 digits like `431532226` → 431532.226 (m). Don't guess at 8 digits.
   if (
     s.length === 9 &&
     /^\d{9}$/.test(s) &&
@@ -41,7 +42,7 @@ export function parseStereoNumber(raw: string): number | null {
       /^\d+$/.test(parts[2]!) &&
       parts[2]!.length === 3
     ) {
-      // OCR: mind vessző (ezres elválasztás hibásan): 544,683,127 → 544683.127; 431,548,951 → 431548.951
+      // OCR: every separator is a comma (thousand separators garbled): 544,683,127 → 544683.127; 431,548,951 → 431548.951
       s = parts[0]! + parts[1]! + '.' + parts[2]!
     } else {
       s = s.replace(/,/g, '')
@@ -112,7 +113,7 @@ export function parseStereo70Text(text: string): ParseStereo70Result {
   return { ok: true, points }
 }
 
-/** Több parcella: blokkok `---` sorral elválasztva (vagy egyetlen blokk). */
+/** Multiple parcels: blocks separated by a `---` line (or a single block). */
 export type ParseStereo70MultiResult =
   | { ok: true; rings: [number, number][][] }
   | { ok: false; message: string }

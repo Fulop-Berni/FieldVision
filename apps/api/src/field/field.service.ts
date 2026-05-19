@@ -234,10 +234,7 @@ export class FieldService {
     return this.detail(user, id);
   }
 
-  async remove(
-    user: User,
-    id: string,
-  ): Promise<{ deleted: true; id: string }> {
+  async remove(user: User, id: string): Promise<{ deleted: true; id: string }> {
     const scope = effectiveOwnerId(user);
     const row = await this.fieldRepo.findOne({
       where: [

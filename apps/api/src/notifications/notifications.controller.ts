@@ -33,10 +33,7 @@ export class NotificationsController {
   }
 
   @Patch(':id/read')
-  markRead(
-    @Req() req: AuthedRequest,
-    @Param('id', ParseUUIDPipe) id: string,
-  ) {
+  markRead(@Req() req: AuthedRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.markRead(req.user!.sub, id);
   }
 

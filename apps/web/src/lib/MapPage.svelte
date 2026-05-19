@@ -144,7 +144,7 @@
   let error = $state<string | null>(null)
   let isMobile = $state(false)
   let mobileTab = $state<'fields' | 'map'>('map')
-  /** Felső űrlap csak a térképen lévő + menü egyik opciójának választása után */
+  /** Top form is only shown after the user picks an option from the on-map "+" menu. */
   let showFormPanel = $state(false)
   let inputMode = $state<'coords' | 'file' | 'draw'>('coords')
   let drawActive = $state(false)
@@ -310,7 +310,7 @@
     addMethodMenuOpen = false
   }
 
-  /** Import mód: kiválasztott képek — OCR csak a „Tábla kiolvasása” gombra */
+  /** Import mode: images selected by the user; OCR only fires on the "Tábla kiolvasása" button. */
   let pendingImportImages = $state<{ file: File; url: string }[]>([])
   let extractedMeta = $state<DocumentExtractMeta | null>(null)
   type ExtractUsed = ExtractMultiImagesResult['used']
@@ -412,7 +412,7 @@
     ocrInFlight = Math.max(0, ocrInFlight - 1)
     ocrBusy = ocrInFlight > 0
   }
-  /** Táblázat (Lungime segmente) vagy nyers E/N lista */
+  /** Coordinate input: structured segment table (Lungime segmente) or raw E/N list. */
   let coordSubMode = $state<'table' | 'raw'>('table')
   let parcelBlocks = $state<ParcelBlock[]>([
     {
@@ -483,7 +483,7 @@
     }
   }
 
-  /** Űrlap → térkép; hibaüzenet nélkül (élő szerkesztés); érvénytelen adatnál üres réteg */
+  /** Form → map sync; silent on invalid input (live editing) — invalid data just leaves the layer empty. */
   function applyMapFromForm(opts: { fitBounds: boolean }): void {
     if (!map || !parcelLayer || drawActive) return
     const cr = collectRingsFromForm()

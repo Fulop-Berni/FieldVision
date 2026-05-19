@@ -1,4 +1,4 @@
-/** WGS84 (EPSG:4326), pozíció: [longitude, latitude]. */
+/** WGS84 (EPSG:4326); position is ordered as [longitude, latitude]. */
 export type GeoJsonPosition = [number, number];
 
 export type GeoJsonPolygon = {

@@ -77,7 +77,9 @@ export class AuthService {
     const emailNorm = dto.email.trim().toLowerCase();
     const existing = await this.repo.findOne({ where: { email: emailNorm } });
     if (existing) {
-      throw new ConflictException('Ezzel az e-maillel már van regisztrált fiók.');
+      throw new ConflictException(
+        'Ezzel az e-maillel már van regisztrált fiók.',
+      );
     }
 
     // Look up any pending worker-invite addressed to this email.
@@ -128,10 +130,7 @@ export class AuthService {
     return this.toPublic(u);
   }
 
-  async updateProfile(
-    id: string,
-    dto: UpdateProfileDto,
-  ): Promise<PublicUser> {
+  async updateProfile(id: string, dto: UpdateProfileDto): Promise<PublicUser> {
     const u = await this.repo.findOne({ where: { id } });
     if (!u) {
       throw new NotFoundException('Nincs ilyen felhasználó.');

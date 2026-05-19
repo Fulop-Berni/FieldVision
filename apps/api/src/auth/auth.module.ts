@@ -15,8 +15,7 @@ import { WorkerInvite } from './worker-invite.entity';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
-        const expiresIn =
-          config.get<string>('AUTH_JWT_EXPIRES_IN') ?? '7d';
+        const expiresIn = config.get<string>('AUTH_JWT_EXPIRES_IN') ?? '7d';
         // Cast through unknown because @types/jsonwebtoken declares a narrow
         // StringValue literal type for expiresIn that plain `string` won't satisfy.
         return {

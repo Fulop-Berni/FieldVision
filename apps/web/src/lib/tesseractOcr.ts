@@ -1,6 +1,7 @@
 /**
- * Tesseract (tesseract.js) – ingyenes, böngészőben fut, nem kell felhő.
- * A „Lungime segmente” / Carte funciară táblás okmányokhoz: AUTO szegmentálás + megőrzött szóközök, magas effektív DPI.
+ * Browser-side OCR with tesseract.js — no cloud required.
+ * Tuned for "Lungime segmente" / Carte Funciară tabular documents: PSM AUTO + preserved
+ * inter-word spaces + high effective DPI.
  */
 import Tesseract, { type Worker } from 'tesseract.js'
 
@@ -30,7 +31,7 @@ async function getWorker(): Promise<Worker> {
   return workerPromise
 }
 
-/** Ha el akarod venni a memóriát (pl. hosszú SPA session után) */
+/** Release the worker (and its memory) — useful after a long SPA session. */
 export async function terminateOcrEngine(): Promise<void> {
   const p = workerPromise
   workerPromise = null
@@ -40,8 +41,8 @@ export async function terminateOcrEngine(): Promise<void> {
 }
 
 /**
- * Táblás okmány: PSM 6 = egyenletes blokk, gyakran jobb sorrend a celláknál.
- * Utána visszaállítjuk a worker PSM.AUTO-ra (lásd getWorker).
+ * Tabular documents: PSM 6 = single uniform block, gives better cell ordering.
+ * After recognition the worker is restored to PSM.AUTO (see getWorker).
  */
 async function readText(
   w: Worker,
@@ -56,8 +57,8 @@ async function readText(
 }
 
 /**
- * Bármilyen kép: File (pl. fénykép okmányról) — a szöveget adja vissza.
- * Hívások sorba vannak állítva; egyetlen meleg worker.
+ * Recognize any image File (e.g. a photo of a document) and return its text.
+ * Calls are serialized; a single hot worker is reused.
  */
 export function tesseractRecognizeFile(file: File): Promise<string> {
   return chain(async () => {
@@ -77,7 +78,7 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   })
 }
 
-/** Data URL (base64) képről */
+/** Recognize text from a data URL (base64) image. */
 export function tesseractRecognizeDataUrl(dataUrl: string): Promise<string> {
   return chain(async () => {
     const w = await getWorker()
@@ -87,8 +88,8 @@ export function tesseractRecognizeDataUrl(dataUrl: string): Promise<string> {
 }
 
 /**
- * 1. és 2. lap: üres helyet kihagyja. Ha `preferFile` adott, azt a slotot File-lal
- * ismeri (gyorsabb, nincs decode duplikáció).
+ * Recognize document pages 1 and 2; empty slots are skipped. If `preferFile` is given,
+ * that slot is read from the File directly (faster — avoids decoding the data URL again).
  */
 export function tesseractRecognizeDocumentSlots(
   photoSlots: [string | null, string | null],

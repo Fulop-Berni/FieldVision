@@ -104,7 +104,9 @@ export class WorkersService {
       where: { owner: { id: owner.id }, email, usedAt: IsNull() },
     });
     if (existingInvite) {
-      throw new ConflictException('Erre az e-mailre már van függőben lévő meghívó.');
+      throw new ConflictException(
+        'Erre az e-mailre már van függőben lévő meghívó.',
+      );
     }
 
     const row = this.inviteRepo.create({

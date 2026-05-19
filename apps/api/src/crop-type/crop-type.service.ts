@@ -105,10 +105,7 @@ export class CropTypeService {
     return this.toSummary(saved);
   }
 
-  async remove(
-    user: User,
-    id: string,
-  ): Promise<{ deleted: true; id: string }> {
+  async remove(user: User, id: string): Promise<{ deleted: true; id: string }> {
     const ownerId = effectiveOwnerId(user);
     const row = await this.repo.findOne({ where: { id, ownerId } });
     if (!row) {
