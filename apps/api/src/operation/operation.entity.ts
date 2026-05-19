@@ -10,13 +10,6 @@ import {
 import { User } from '../auth/user.entity';
 import { Field } from '../field/field.entity';
 
-export type OperationType =
-  | 'sowing'
-  | 'fertilizing'
-  | 'irrigation'
-  | 'harvesting'
-  | 'pesticide';
-
 export type OperationPriority = 'low' | 'med' | 'high';
 
 @Entity('operation')
@@ -28,7 +21,7 @@ export class Operation {
   title: string;
 
   @Column({ type: 'varchar', length: 32 })
-  type: OperationType;
+  type: string;
 
   @Column({ name: 'type_label', type: 'varchar', length: 64 })
   typeLabel: string;

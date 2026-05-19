@@ -6,17 +6,10 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-
-const TYPES = [
-  'sowing',
-  'fertilizing',
-  'irrigation',
-  'harvesting',
-  'pesticide',
-] as const;
 
 const PRIORITIES = ['low', 'med', 'high'] as const;
 
@@ -27,8 +20,12 @@ export class UpdateOperationDto {
   title?: string;
 
   @IsOptional()
-  @IsIn(TYPES as unknown as string[])
-  type?: (typeof TYPES)[number];
+  @IsString()
+  @Matches(/^[a-z][a-z0-9_]{1,31}$/, {
+    message:
+      'A művelet típus kulcsa csak kisbetűvel kezdődhet, kisbetűt/számot/aláhúzást tartalmazhat (max 32).',
+  })
+  type?: string;
 
   @IsOptional()
   @IsString()

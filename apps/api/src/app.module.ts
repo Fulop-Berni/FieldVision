@@ -8,6 +8,8 @@ import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { User } from './auth/user.entity';
 import { WorkerInvite } from './auth/worker-invite.entity';
+import { CropType } from './crop-type/crop-type.entity';
+import { CropTypeModule } from './crop-type/crop-type.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { Equipment } from './equipment/equipment.entity';
 import { EquipmentModule } from './equipment/equipment.module';
@@ -21,6 +23,8 @@ import { Field } from './field/field.entity';
 import { GeocodingModule } from './geocoding/geocoding.module';
 import { Notification } from './notifications/notification.entity';
 import { NotificationsModule } from './notifications/notifications.module';
+import { OperationType } from './operation-type/operation-type.entity';
+import { OperationTypeModule } from './operation-type/operation-type.module';
 import { Operation } from './operation/operation.entity';
 import { OperationModule } from './operation/operation.module';
 import { WeatherModule } from './weather/weather.module';
@@ -51,6 +55,8 @@ import { WorkersModule } from './workers/workers.module';
           User,
           WorkerInvite,
           Notification,
+          CropType,
+          OperationType,
         ],
         synchronize: true,
       }),
@@ -64,6 +70,8 @@ import { WorkersModule } from './workers/workers.module';
     OperationModule,
     NotificationsModule,
     WorkersModule,
+    CropTypeModule,
+    OperationTypeModule,
     DashboardModule,
     WeatherModule,
   ],

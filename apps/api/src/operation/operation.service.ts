@@ -11,38 +11,15 @@ import { effectiveOwnerId } from '../auth/scope';
 import { User } from '../auth/user.entity';
 import { Field } from '../field/field.entity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { OperationTypeService } from '../operation-type/operation-type.service';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { UpdateOperationDto } from './dto/update-operation.dto';
-import { Operation, OperationType } from './operation.entity';
-
-const TYPE_LABELS: Record<OperationType, string> = {
-  sowing: 'Vetés',
-  fertilizing: 'Trágyázás',
-  irrigation: 'Öntözés',
-  harvesting: 'Aratás',
-  pesticide: 'Növényvédő',
-};
-
-const TYPE_COLORS: Record<OperationType, string> = {
-  sowing: '#3182ce',
-  fertilizing: '#38a169',
-  irrigation: '#319795',
-  harvesting: '#805ad5',
-  pesticide: '#dd6b20',
-};
-
-const TYPES: ReadonlyArray<OperationType> = [
-  'sowing',
-  'fertilizing',
-  'irrigation',
-  'harvesting',
-  'pesticide',
-];
+import { Operation } from './operation.entity';
 
 export type OperationSummary = {
   id: string;
   title: string;
-  type: OperationType;
+  type: string;
   typeLabel: string;
   fieldId: string | null;
   fieldName: string | null;
@@ -58,7 +35,7 @@ export type OperationSummary = {
 };
 
 export type OperationFilter = {
-  key: OperationType;
+  key: string;
   label: string;
   color: string;
   count: number;
@@ -75,6 +52,7 @@ export class OperationService {
     private readonly userRepo: Repository<User>,
     private readonly activity: ActivityService,
     private readonly notifications: NotificationsService,
+    private readonly operationTypes: OperationTypeService,
   ) {}
 
   private toSummary(row: Operation): OperationSummary {
@@ -150,7 +128,7 @@ export class OperationService {
         to: range.to,
       });
     }
-    if (args.type && (TYPES as ReadonlyArray<string>).includes(args.type)) {
+    if (args.type) {
       qb.andWhere('o.type = :type', { type: args.type });
     }
     if (args.fieldId) {
@@ -197,14 +175,16 @@ export class OperationService {
         to: range.to,
       });
     }
-    const rows = await qb.getRawMany<{ type: OperationType; count: number }>();
-    const counts = new Map<OperationType, number>();
+    const rows = await qb.getRawMany<{ type: string; count: number }>();
+    const counts = new Map<string, number>();
     for (const r of rows) counts.set(r.type, Number(r.count));
-    return TYPES.map((t) => ({
-      key: t,
-      label: TYPE_LABELS[t],
-      color: TYPE_COLORS[t],
-      count: counts.get(t) ?? 0,
+    const types = await this.operationTypes.list(user);
+    const fallbackColor = '#718096';
+    return types.map((t) => ({
+      key: t.key,
+      label: t.label,
+      color: t.color ?? fallbackColor,
+      count: counts.get(t.key) ?? 0,
     }));
   }
 
@@ -249,11 +229,15 @@ export class OperationService {
     }
     const field = await this.resolveField(dto.fieldId);
     const assignee = await this.resolveAssignee(user, dto.assigneeId);
+    const resolvedLabel = await this.operationTypes.resolveLabel(user, dto.type);
+    if (!resolvedLabel) {
+      throw new BadRequestException(`Ismeretlen művelet típus: ${dto.type}`);
+    }
 
     const row = this.repo.create({
       title: dto.title.trim(),
       type: dto.type,
-      typeLabel: dto.typeLabel?.trim() || TYPE_LABELS[dto.type],
+      typeLabel: dto.typeLabel?.trim() || resolvedLabel,
       field,
       crop: dto.crop?.trim() ?? null,
       startAt: start,
@@ -318,8 +302,12 @@ export class OperationService {
 
     if (dto.title !== undefined) row.title = dto.title.trim();
     if (dto.type !== undefined) {
+      const resolvedLabel = await this.operationTypes.resolveLabel(user, dto.type);
+      if (!resolvedLabel) {
+        throw new BadRequestException(`Ismeretlen művelet típus: ${dto.type}`);
+      }
       row.type = dto.type;
-      if (dto.typeLabel === undefined) row.typeLabel = TYPE_LABELS[dto.type];
+      if (dto.typeLabel === undefined) row.typeLabel = resolvedLabel;
     }
     if (dto.typeLabel !== undefined) row.typeLabel = dto.typeLabel.trim();
     if (dto.fieldId !== undefined) {
