@@ -245,7 +245,7 @@
           fillOpacity: 0.38,
         }).addTo(demoFieldsLayer)
         poly.bindTooltip(
-          `<div class="fv-lp-title">${f.name}</div><div class="fv-lp-sub">${f.cropType} · ${f.sizeHa.toFixed(1)} ha</div>`,
+          `<div class="fv-lp-title">${f.name}</div><div class="fv-lp-sub">${f.cropType} · ${f.sizeHa.toFixed(2)} ha</div>`,
           {
             permanent: true,
             direction: 'center',
@@ -1855,7 +1855,7 @@
               <div>
                 <p class="map-fd-id">{f.name}</p>
                 <p class="map-fd-crop">{f.cropType}</p>
-                <p class="map-fd-ha">{f.sizeHa.toFixed(1)} ha</p>
+                <p class="map-fd-ha">{f.sizeHa.toFixed(2)} ha</p>
               </div>
             </a>
           {/each}
@@ -1913,7 +1913,7 @@
         role="tooltip"
       >
         <p class="map-hc-title">{hoverParcel.name} · {hoverParcel.cropType}</p>
-        <p class="map-hc-sub">{hoverParcel.sizeHa.toFixed(1)} ha · {hoverParcel.status}</p>
+        <p class="map-hc-sub">{hoverParcel.sizeHa.toFixed(2)} ha · {hoverParcel.status}</p>
         {#if hoverParcel.harvestWindow}
           <p class="map-hc-meta">Aratás: {hoverParcel.harvestWindow}</p>
         {/if}
@@ -3941,12 +3941,27 @@
     width: 5rem;
   }
 
-  .ip-seg-table tbody tr:nth-child(even) td {
-    background: color-mix(in srgb, var(--bg, #f7f4ee) 50%, #fff);
-  }
-
   .ip-seg-table tbody tr.ip-tr--editing td {
     background: color-mix(in srgb, var(--accent-soft, #e8f0e4) 65%, #fff);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .ip-table-wrap {
+      background: #1f2937;
+      border-color: #374151;
+    }
+    .ip-seg-table th {
+      background: #111827;
+      color: #e2e8f0;
+      border-bottom-color: #374151;
+    }
+    .ip-seg-table td {
+      color: #e2e8f0;
+      border-bottom-color: #2d3744;
+    }
+    .ip-seg-table tbody tr.ip-tr--editing td {
+      background: color-mix(in srgb, #2f855a 25%, #1f2937);
+    }
   }
 
   .ip-seg-table td {

@@ -61,7 +61,7 @@
           <div class="fl-body">
             <p class="fl-id">{f.name}</p>
             <p class="fl-crop">{f.cropType}</p>
-            <p class="fl-ha">{f.sizeHa.toFixed(1)} ha · {f.status}</p>
+            <p class="fl-ha">{f.sizeHa.toFixed(2)} ha · {f.status}</p>
             {#if f.farmName}
               <p class="fl-farm">{f.farmName}</p>
             {/if}
