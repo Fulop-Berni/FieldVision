@@ -1844,7 +1844,7 @@
       <div class="map-grid-overlay" aria-hidden="true"></div>
     {/if}
 
-    <header class="map-glass-top" aria-label="Térkép eszköztár">
+    <header class="map-glass-top" class:overlay-muted={drawActive} aria-label="Térkép eszköztár">
       <a class="map-glass-brand" href="/">
         <span class="map-glass-logo" aria-hidden="true">🌾</span> FieldVision
       </a>
@@ -1875,7 +1875,7 @@
       </div>
     </header>
 
-    <div class="map-legend" aria-label="Növény jelmagyarázat">
+    <div class="map-legend" class:overlay-muted={drawActive} aria-label="Növény jelmagyarázat">
       <p class="map-legend-title">Növények</p>
       {#each Object.entries(CROP_STYLE) as [k, v] (k)}
         <div class="map-leg-row">
@@ -1886,7 +1886,7 @@
     </div>
 
     {#if fieldListOpen}
-      <aside class="map-field-drawer" aria-label="Terület lista">
+      <aside class="map-field-drawer" class:overlay-muted={drawActive} aria-label="Terület lista">
         <div class="map-fd-head">
           <h2 class="map-fd-title">Területek ({overlayFields.length})</h2>
           <button type="button" class="map-fd-x" onclick={() => (fieldListOpen = false)} aria-label="Panel bezárása"
@@ -1915,12 +1915,12 @@
         </div>
       </aside>
     {:else}
-      <button type="button" class="map-fd-open" onclick={() => (fieldListOpen = true)} aria-label="Terület lista"
+      <button type="button" class="map-fd-open" class:overlay-muted={drawActive} onclick={() => (fieldListOpen = true)} aria-label="Terület lista"
         >☰</button
       >
     {/if}
 
-    <div class="map-dock" aria-label="Térkép vezérlők">
+    <div class="map-dock" class:overlay-muted={drawActive} aria-label="Térkép vezérlők">
       <div class="map-dock-grp">
         <button type="button" class="map-dock-btn" onclick={() => zoomStep(1)} aria-label="Nagyítás">+</button>
         <button type="button" class="map-dock-btn" onclick={() => zoomStep(-1)} aria-label="Kicsinyítés">−</button>
@@ -1962,6 +1962,7 @@
     {#if hoverParcel}
       <div
         class="map-hover-card"
+        class:overlay-muted={drawActive}
         style="left:{hoverParcelPos.x}px;top:{hoverParcelPos.y}px"
         role="tooltip"
       >
@@ -1980,7 +1981,7 @@
     {/if}
 
     {#if showMapAddFab}
-      <div class="map-add-fab-host" bind:this={addMethodFabEl}>
+      <div class="map-add-fab-host" class:overlay-muted={drawActive} bind:this={addMethodFabEl}>
         <button
           type="button"
           class="map-add-fab"
@@ -4398,20 +4399,18 @@
     background: var(--code-bg, #ebe6dc);
   }
 
-  /* Draw mode: every map overlay must let clicks pass through to Leaflet,
-     except the draw toolbar itself. */
-  .map-shell.draw-mode-active .map-glass-top,
-  .map-shell.draw-mode-active .map-legend,
-  .map-shell.draw-mode-active .map-field-drawer,
-  .map-shell.draw-mode-active .map-dock,
-  .map-shell.draw-mode-active .map-hover-card,
-  .map-shell.draw-mode-active .map-add-fab-host {
-    pointer-events: none;
-    opacity: 0.4;
-    transition: opacity 0.18s ease;
+  /* Draw mode: every map overlay with this class lets clicks pass through
+     to the Leaflet canvas. Each overlay element opts in via
+     class:overlay-muted={drawActive}. The draw-toolbar itself stays
+     interactive and is lifted with a high z-index. */
+  .overlay-muted {
+    pointer-events: none !important;
+    opacity: 0.4 !important;
+    transition:
+      opacity 0.18s ease,
+      filter 0.18s ease;
   }
-  .map-shell.draw-mode-active .draw-toolbar {
-    pointer-events: auto;
+  .draw-toolbar {
     z-index: 2000;
   }
 </style>
