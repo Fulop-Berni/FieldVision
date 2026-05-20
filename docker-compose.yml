@@ -27,7 +27,7 @@ services:
       DATABASE_NAME: ${DATABASE_NAME:-fieldvision}
       PORT: ${PORT:-3000}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-llava:7b}
     ports:

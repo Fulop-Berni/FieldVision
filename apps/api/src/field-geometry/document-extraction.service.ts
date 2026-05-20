@@ -208,7 +208,7 @@ export class DocumentExtractionService {
     meta: DocumentExtractMetaDto | null;
   } | null> {
     const modelName =
-      this.config.get<string>('GEMINI_MODEL') || 'gemini-1.5-flash';
+      this.config.get<string>('GEMINI_MODEL') || 'gemini-2.5-flash';
     const gen = new GoogleGenerativeAI(apiKey);
     const model = gen.getGenerativeModel({ model: modelName });
     const { response } = await model.generateContent([
