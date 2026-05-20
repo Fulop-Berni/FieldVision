@@ -1,13 +1,42 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { goto } from '$app/navigation'
   import { page } from '$app/state'
   import { roleInitials, roleLabel } from './authApi'
   import { authStore } from './authStore.svelte'
+  import { getUnreadCount } from './notificationsApi'
   import ProfileEditDialog from './forms/ProfileEditDialog.svelte'
 
   let { children } = $props()
 
   const path = $derived(page.url.pathname)
+
+  let unreadCount = $state(0)
+
+  async function refreshUnread(): Promise<void> {
+    if (!authStore.user) {
+      unreadCount = 0
+      return
+    }
+    try {
+      const { count } = await getUnreadCount()
+      unreadCount = count
+    } catch {
+      unreadCount = 0
+    }
+  }
+
+  onMount(() => {
+    void refreshUnread()
+    const id = window.setInterval(() => void refreshUnread(), 30_000)
+    return () => window.clearInterval(id)
+  })
+
+  $effect(() => {
+    // Refresh whenever the route changes (e.g. after marking notifications read)
+    void path
+    void refreshUnread()
+  })
 
   const isMap = $derived(path === '/map' || path.startsWith('/map/'))
 
@@ -137,10 +166,12 @@
           />
         </div>
         <div class="fv-top-actions">
-          <button type="button" class="fv-icon-btn" aria-label="Értesítések">
+          <a href="/notifications" class="fv-icon-btn" aria-label="Értesítések">
             <span class="fv-bell">🔔</span>
-            <span class="fv-badge">1</span>
-          </button>
+            {#if unreadCount > 0}
+              <span class="fv-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>
+            {/if}
+          </a>
           <div class="fv-profile-host" bind:this={profileBtnEl}>
             <button
               type="button"
