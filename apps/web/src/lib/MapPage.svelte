@@ -244,6 +244,15 @@
           fillColor: st.stroke,
           fillOpacity: 0.38,
         }).addTo(demoFieldsLayer)
+        poly.on('click', (e: L.LeafletMouseEvent) => {
+          if (drawActive && !drawMapPan) {
+            drawLatLngs = [
+              ...drawLatLngs,
+              { lat: e.latlng.lat, lng: e.latlng.lng },
+            ]
+            L.DomEvent.stopPropagation(e)
+          }
+        })
         poly.bindTooltip(
           `<div class="fv-lp-title">${f.name}</div><div class="fv-lp-sub">${f.cropType} · ${f.sizeHa.toFixed(2)} ha</div>`,
           {
@@ -458,6 +467,16 @@
         fillColor: c.fill,
         fillOpacity: 0.42,
       }).addTo(layerGroup)
+      poly.on('click', (e: L.LeafletMouseEvent) => {
+        if (drawActive && !drawMapPan) {
+          drawLatLngs = [
+            ...drawLatLngs,
+            { lat: e.latlng.lat, lng: e.latlng.lng },
+          ]
+          L.DomEvent.stopPropagation(e)
+          setTimeout(() => poly.closePopup(), 0)
+        }
+      })
       const group = parcelPhotoGroups?.[i] ?? [null, null]
       let popupHtml = `<strong>Parcella ${i + 1}</strong><br>Stereo 70 → WGS84`
       const imgStyle =
@@ -916,11 +935,13 @@
       const t = combinedLineText?.trim() ?? ''
       if (!t) {
         error =
-          'Nem sikerült a „Lungime segmente” táblát kiolvasni a képekről (a képen más szöveg és rajz is lehet — csak a táblázat kerül felismerésre). Próbálj élesebb képet, vagy tölts fel szöveges exportot, vagy próbáld a kézi beírást alább.'
+          'Nem sikerült a „Lungime segmente” táblát kiolvasni a képekről (a képen más szöveg és rajz is lehet — csak a táblázat kerül felismerésre). Próbálj élesebb képet, vagy tölts fel szöveges exportot, vagy állíts be GEMINI_API_KEY-t a `.env`-ben (Google AI Studio ingyenes kvótával).'
         return
       }
       applyFileContent(t)
       clearPendingImportImages()
+      error =
+        'A „Lungime segmente” táblázatot nem ismertem fel a képen, de a kiolvasott szöveget betöltöttem a „Nyers” nézetbe — kézzel ellenőrizd vagy javítsd a koordinátákat, vagy állíts be GEMINI_API_KEY-t a `.env`-ben a megbízhatóbb felismeréshez.'
     } catch {
       error =
         'Az OCR futtatása sikertelen — próbáld újra, vagy használj szöveges fájlt, vagy próbáld a kézi beírást alább.'
@@ -1060,8 +1081,11 @@
     drawActive = true
     drawMapPan = false
     drawLatLngs = []
+    showFormPanel = false
     if (isMobile) mobileTab = 'map'
-    queueMicrotask(() => map?.invalidateSize())
+    void tick().then(() => {
+      map?.invalidateSize()
+    })
   }
 
   function cancelDraw(): void {
@@ -1069,10 +1093,14 @@
     drawMapPan = false
     drawLatLngs = []
     drawOverlayGroup?.clearLayers()
+    showFormPanel = true
     if (map) {
       map.dragging.enable()
       map.doubleClickZoom.enable()
     }
+    void tick().then(() => {
+      map?.invalidateSize()
+    })
   }
 
   function undoDrawPoint(): void {
@@ -1129,18 +1157,39 @@
     if (!map || !drawOverlayGroup) return
     drawOverlayGroup.clearLayers()
     if (!drawActive || drawLatLngs.length === 0) return
+    const latlngs = drawLatLngs.map((p) => [p.lat, p.lng] as [number, number])
+    if (drawLatLngs.length >= 3) {
+      L.polygon(latlngs, {
+        color: '#b91c1c',
+        weight: 2,
+        fillColor: '#ef4444',
+        fillOpacity: 0.22,
+        dashArray: '6 4',
+      }).addTo(drawOverlayGroup)
+    } else if (drawLatLngs.length === 2) {
+      L.polyline(latlngs, { color: '#b91c1c', weight: 2, dashArray: '6 4' }).addTo(drawOverlayGroup)
+    }
     for (const p of drawLatLngs) {
       L.circleMarker([p.lat, p.lng], {
         radius: 7,
-        color: '#1b4332',
+        color: '#7f1d1d',
         weight: 2,
-        fillColor: '#95d5b2',
+        fillColor: '#ef4444',
         fillOpacity: 0.95,
       }).addTo(drawOverlayGroup)
     }
-    if (drawLatLngs.length >= 2) {
-      const latlngs = drawLatLngs.map((p) => [p.lat, p.lng] as [number, number])
-      L.polyline(latlngs, { color: '#1b4332', weight: 3, dashArray: '8 6' }).addTo(drawOverlayGroup)
+  })
+
+  /** Live area of the in-progress drawn polygon, in ha. 0 while < 3 points. */
+  const drawingAreaHa = $derived.by((): number => {
+    if (!drawActive || drawLatLngs.length < 3) return 0
+    try {
+      const ring: [number, number][] = drawLatLngs.map((p) =>
+        latLngToStereo70(p.lat, p.lng),
+      )
+      return ringAreaHa(ring)
+    } catch {
+      return 0
     }
   })
 
@@ -1267,6 +1316,7 @@
   class="map-shell"
   class:shell-mobile-fields={isMobile && showFormPanel && mobileTab === 'fields'}
   class:shell-mobile-map={isMobile && (!showFormPanel || mobileTab === 'map')}
+  class:draw-mode-active={drawActive}
 >
   <div
     class="map-panel agri-panel"
@@ -1759,6 +1809,9 @@
           Koppints a csúcsok helyére. <strong>Mozgatás:</strong> „Térkép mozgatása”.
         {/if}
         Pontok: {drawLatLngs.length}
+        {#if drawLatLngs.length >= 3}
+          · <strong>Becsült terület:</strong> {drawingAreaHa.toFixed(2)} ha
+        {/if}
       </p>
       <div class="draw-toolbar-actions">
         <button
@@ -4343,5 +4396,22 @@
 
   .wz-ok-x:hover {
     background: var(--code-bg, #ebe6dc);
+  }
+
+  /* Draw mode: every map overlay must let clicks pass through to Leaflet,
+     except the draw toolbar itself. */
+  .map-shell.draw-mode-active .map-glass-top,
+  .map-shell.draw-mode-active .map-legend,
+  .map-shell.draw-mode-active .map-field-drawer,
+  .map-shell.draw-mode-active .map-dock,
+  .map-shell.draw-mode-active .map-hover-card,
+  .map-shell.draw-mode-active .map-add-fab-host {
+    pointer-events: none;
+    opacity: 0.4;
+    transition: opacity 0.18s ease;
+  }
+  .map-shell.draw-mode-active .draw-toolbar {
+    pointer-events: auto;
+    z-index: 2000;
   }
 </style>
