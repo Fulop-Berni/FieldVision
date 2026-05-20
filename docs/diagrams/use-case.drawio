@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-05-19T16:00:00.000Z" agent="FieldVision-docs" version="24.0.0">
+  <diagram name="Use Case (simple)" id="fv-uc-simple">
+    <mxGraphModel dx="1422" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="820" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="title" value="FieldVision — Use Case diagram" style="text;html=1;align=center;verticalAlign=middle;fontSize=22;fontStyle=1;fillColor=none;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="350" y="20" width="500" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="system" value="FieldVision" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;fontStyle=1;fontSize=14;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="260" y="80" width="620" height="700" as="geometry" />
+        </mxCell>
+
+        <mxCell id="actor-owner" value="Owner&#10;(Farmer)" style="shape=umlActor;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;verticalAlign=top;html=1;outlineConnect=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="100" y="380" width="60" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="actor-worker" value="Worker" style="shape=umlActor;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;verticalAlign=top;html=1;outlineConnect=0;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="280" width="60" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="actor-maintainer" value="Maintainer&#10;(Fenntartó)" style="shape=umlActor;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;verticalAlign=top;html=1;outlineConnect=0;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="540" width="60" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="generalize" value="&lt;&lt;extends&gt;&gt;" style="endArrow=block;endFill=0;endSize=16;html=1;strokeColor=#d6b656;strokeWidth=1.5;fontSize=11;fontStyle=2;" edge="1" parent="1" source="actor-maintainer" target="actor-worker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc-auth" value="Sign in / Register" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="340" y="120" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="uc-dash" value="View dashboard" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="600" y="120" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc-fields" value="Manage fields" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="340" y="230" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="uc-ocr" value="Upload cadastre photo&#10;(OCR + Stereo 70)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="600" y="230" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc-equipment" value="Manage equipment" style="ellipse;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="340" y="340" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="uc-map" value="View map" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="600" y="340" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc-op-create" value="Schedule operation" style="ellipse;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="340" y="450" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="uc-op-assign" value="Assign work to worker" style="ellipse;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="600" y="450" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc-op-status" value="Update task status" style="ellipse;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="600" y="560" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="uc-notif" value="Receive notifications" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="340" y="560" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc-manage-team" value="Manage workers &amp; types&#10;(owner only)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="470" y="670" width="200" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="inc1" value="&lt;&lt;include&gt;&gt;" style="endArrow=open;html=1;dashed=1;endSize=12;strokeColor=#666666;fontSize=11;fontStyle=2;" edge="1" parent="1" source="uc-fields" target="uc-ocr">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="inc2" value="&lt;&lt;include&gt;&gt;" style="endArrow=open;html=1;dashed=1;endSize=12;strokeColor=#666666;fontSize=11;fontStyle=2;" edge="1" parent="1" source="uc-op-create" target="uc-op-assign">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="o-auth" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-auth"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-dash" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-dash"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-fields" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-fields"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-equipment" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-equipment"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-map" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-map"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-opc" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-op-create"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-notif" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-notif"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="o-team" style="endArrow=none;html=1;strokeColor=#6c8ebf;strokeWidth=1.5;" edge="1" parent="1" source="actor-owner" target="uc-manage-team"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="w-auth" style="endArrow=none;html=1;strokeColor=#82b366;strokeWidth=1.5;" edge="1" parent="1" source="actor-worker" target="uc-auth"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="w-dash" style="endArrow=none;html=1;strokeColor=#82b366;strokeWidth=1.5;" edge="1" parent="1" source="actor-worker" target="uc-dash"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="w-map" style="endArrow=none;html=1;strokeColor=#82b366;strokeWidth=1.5;" edge="1" parent="1" source="actor-worker" target="uc-map"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="w-status" style="endArrow=none;html=1;strokeColor=#82b366;strokeWidth=1.5;" edge="1" parent="1" source="actor-worker" target="uc-op-status"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="w-notif" style="endArrow=none;html=1;strokeColor=#82b366;strokeWidth=1.5;" edge="1" parent="1" source="actor-worker" target="uc-notif"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="legend" value="&lt;b&gt;Legend&lt;/b&gt;&#10;━━ owner-side associations&#10;━━ worker-side associations&#10;┄┄ &lt;&lt;include&gt;&gt; relationship&#10;▷  actor generalization&#10;   (Maintainer extends Worker, so it&#10;   inherits all worker use cases)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;align=left;fontSize=11;spacingLeft=10;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="60" y="80" width="190" height="140" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
