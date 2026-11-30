@@ -1,5 +1,4 @@
 # Dependencies
-apps/api/node_modules/
 apps/web/node_modules/
 
 # Build / output
@@ -26,7 +25,7 @@ lerna-debug.log*
 *.local
 
 # Uploaded files (gép képek stb.)
-apps/api/uploads/
+apps/web/uploads/
 
 # Test & coverage
 coverage/
@@ -52,5 +51,7 @@ Thumbs.db
 # Optional tooling
 .eslintcache
 *.pem
+
+.cursor
 
 CLAUDE.md
