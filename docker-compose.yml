@@ -15,40 +15,51 @@ services:
       timeout: 5s
       retries: 5
 
-  api:
+  web:
     build:
-      context: ./apps/api
+      context: ./apps/web
       dockerfile: Dockerfile
+      args:
+        VITE_LEDGER_URL: ${VITE_LEDGER_URL:-http://localhost:8000}
     environment:
       DATABASE_HOST: db
       DATABASE_PORT: 5432
       DATABASE_USER: ${DATABASE_USER:-fieldvision}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-fieldvision}
       DATABASE_NAME: ${DATABASE_NAME:-fieldvision}
-      PORT: ${PORT:-3000}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-fieldvision-dev}
+      AUTH_JWT_EXPIRES_IN: ${AUTH_JWT_EXPIRES_IN:-7d}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-llava:7b}
+      UPLOADS_DIR: /app/uploads
+      PORT: 3000
+      HOST: 0.0.0.0
+      VITE_LEDGER_URL: ${VITE_LEDGER_URL:-http://localhost:8000}
     ports:
-      - '${PORT:-3000}:3000'
+      - '${WEB_PORT:-8080}:3000'
     volumes:
       - fieldvision_uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
+      ledger:
+        condition: service_started
 
-  web:
+  ledger:
     build:
-      context: ./apps/web
+      context: ./services/ledger
       dockerfile: Dockerfile
-      args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:3000}
+    environment:
+      LEDGER_DATA_DIR: /data
+      LEDGER_CORS_ORIGINS: ${LEDGER_CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
     ports:
-      - '${WEB_PORT:-8080}:80'
-    depends_on:
-      - api
+      - '${LEDGER_PORT:-8000}:8000'
+    volumes:
+      - fieldvision_ledger:/data
 
 volumes:
   fieldvision_pg:
   fieldvision_uploads:
+  fieldvision_ledger:

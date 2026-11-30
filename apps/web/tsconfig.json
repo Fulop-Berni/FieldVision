@@ -1,6 +1,8 @@
 {
   "extends": "./.svelte-kit/tsconfig.json",
   "compilerOptions": {
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
     "allowJs": true,
     "checkJs": true,
     "esModuleInterop": true,
@@ -8,7 +10,8 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "sourceMap": true,
-    "strict": true
+    "strict": true,
+    "strictPropertyInitialization": false
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "src/**/*.js"]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "src/**/*.js", "shared/**/*.ts"]
 }
