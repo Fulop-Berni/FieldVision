@@ -1,4 +1,10 @@
 import proj4 from 'proj4'
+import {
+  STEREO70_RO_BOUNDS,
+  checkStereo70Bounds,
+} from '../../../shared/geo/stereo70-bounds'
+
+export { STEREO70_RO_BOUNDS, checkStereo70Bounds }
 
 /** Romanian Stereo 70 / Stereo 1970 (EPSG:3844). Not to be confused with HD72 / EOV (Hungary). */
 export const EPSG_3844_DEF =
@@ -11,22 +17,6 @@ export function ensureEPSG3844(): void {
     proj4.defs('EPSG:3844', EPSG_3844_DEF)
     registered = true
   }
-}
-
-/** Expected Romania-wide envelope; sized for typical agricultural exports. */
-export const STEREO70_RO_BOUNDS = {
-  minX: 150_000,
-  maxX: 850_000,
-  minY: 50_000,
-  maxY: 720_000,
-} as const
-
-export function checkStereo70Bounds(x: number, y: number): string | null {
-  const { minX, maxX, minY, maxY } = STEREO70_RO_BOUNDS
-  if (x < minX || x > maxX || y < minY || y > maxY) {
-    return `Stereo 70 koordináta a várt ROM-tartományon kívül: E=${x}, N=${y}`
-  }
-  return null
 }
 
 /** Stereo 70 (E, N) → [lat, lng] for Leaflet. */

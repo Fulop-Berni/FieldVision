@@ -1,15 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { page } from '$app/state'
   import {
     deleteOperation,
+    getOperation,
     getOperationFilters,
     listOperations,
     listUpcomingOperations,
+    updateOperation,
     type OperationFilter,
     type OperationSummary,
-    type OperationType,
   } from './operationsApi'
   import { listFields, type FieldSummary } from './fieldsApi'
+  import { authStore } from './authStore.svelte'
   import NewOperationDialog from './forms/NewOperationDialog.svelte'
 
   const SLOT_HOURS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
@@ -61,17 +64,16 @@
   let filters = $state<OperationFilter[]>([])
   let upcoming = $state<OperationSummary[]>([])
   let fields = $state<FieldSummary[]>([])
-  let filterOn = $state<Record<OperationType, boolean>>({
-    sowing: true,
-    fertilizing: true,
-    irrigation: true,
-    harvesting: true,
-    pesticide: true,
-  })
+  let filterOn = $state<Record<string, boolean>>({})
   let detail = $state<OperationSummary | null>(null)
+  let statusNoteDraft = $state('')
+  let statusNoteSaving = $state(false)
   let dialogOpen = $state(false)
   let loading = $state(true)
   let err = $state<string | null>(null)
+
+  const isWorker = $derived(authStore.user?.role === 'worker')
+  const highlightId = $derived(page.url.searchParams.get('highlight'))
 
   async function refresh(): Promise<void> {
     loading = true
@@ -89,6 +91,11 @@
       filters = f
       upcoming = u
       fields = fs
+      const nextOn: Record<string, boolean> = { ...filterOn }
+      for (const row of f) {
+        if (nextOn[row.key] === undefined) nextOn[row.key] = true
+      }
+      filterOn = nextOn
     } catch (e) {
       err = (e as Error).message
     } finally {
@@ -100,6 +107,30 @@
     void refresh()
   })
 
+  $effect(() => {
+    if (detail) {
+      statusNoteDraft = detail.statusNote ?? ''
+    }
+  })
+
+  $effect(() => {
+    const id = highlightId
+    if (!id || loading) return
+    if (detail?.id === id) return
+    const found = ops.find((o) => o.id === id) ?? upcoming.find((o) => o.id === id)
+    if (found) {
+      detail = found
+      return
+    }
+    void getOperation(id)
+      .then((op) => {
+        if (highlightId === id) detail = op
+      })
+      .catch(() => {
+        /* ignore invalid highlight */
+      })
+  })
+
   function shiftWeek(deltaDays: number): void {
     const next = new Date(weekStart)
     next.setDate(weekStart.getDate() + deltaDays)
@@ -107,15 +138,17 @@
     void refresh()
   }
 
-  function typeColor(t: OperationType): string {
-    const m: Record<OperationType, string> = {
+  function typeColor(t: string): string {
+    const fromApi = filters.find((f) => f.key === t)?.color
+    if (fromApi) return fromApi
+    const m: Record<string, string> = {
       sowing: '#3182ce',
       fertilizing: '#38a169',
       irrigation: '#319795',
       harvesting: '#805ad5',
       pesticide: '#dd6b20',
     }
-    return m[t]
+    return m[t] ?? '#718096'
   }
 
   /** Compute (dayIdx, startCol, endCol) within the visible week + slot grid. Returns null if out of view. */
@@ -144,8 +177,8 @@
     return { dayIdx, startCol: sCol, endCol: eCol }
   }
 
-  function isTypeVisible(t: OperationType): boolean {
-    return filterOn[t] !== false
+  function isTypeVisible(t: string): boolean {
+    return (filterOn[t] ?? true) !== false
   }
 
   function fmtOpDate(iso: string): string {
@@ -160,7 +193,7 @@
   }
 
   async function onDeleteDetail(): Promise<void> {
-    if (!detail) return
+    if (!detail || isWorker) return
     if (!confirm(`Törlöd: „${detail.title}”?`)) return
     try {
       await deleteOperation(detail.id)
@@ -168,6 +201,24 @@
       await refresh()
     } catch (e) {
       err = (e as Error).message
+    }
+  }
+
+  async function onSaveStatusNote(): Promise<void> {
+    if (!detail || statusNoteSaving) return
+    statusNoteSaving = true
+    err = null
+    try {
+      const updated = await updateOperation(detail.id, {
+        statusNote: statusNoteDraft.trim() || undefined,
+      })
+      detail = updated
+      ops = ops.map((o) => (o.id === updated.id ? updated : o))
+      upcoming = upcoming.map((o) => (o.id === updated.id ? updated : o))
+    } catch (e) {
+      err = (e as Error).message
+    } finally {
+      statusNoteSaving = false
     }
   }
 </script>
@@ -205,7 +256,9 @@
           <button type="button" class="op-week-btn" onclick={() => shiftWeek(-7)}>← Előző</button>
           <button type="button" class="op-week-btn" onclick={() => shiftWeek(7)}>Köv. →</button>
         </div>
-        <button type="button" class="op-new" onclick={() => (dialogOpen = true)}>+ Új művelet</button>
+        {#if !isWorker}
+          <button type="button" class="op-new" onclick={() => (dialogOpen = true)}>+ Új művelet</button>
+        {/if}
       </header>
 
       <div class="op-grid-wrap">
@@ -327,7 +380,26 @@
                 {#if detail.priority}
                   <li>Prioritás: <strong>{detail.priority}</strong></li>
                 {/if}
-                {#if detail.statusNote}
+                {#if isWorker}
+                  <li>
+                    <label class="op-status-label" for="op-status-note">Megjegyzés</label>
+                    <textarea
+                      id="op-status-note"
+                      class="op-status-ta"
+                      rows="3"
+                      bind:value={statusNoteDraft}
+                      placeholder="Állapot, megfigyelés…"
+                    ></textarea>
+                    <button
+                      type="button"
+                      class="op-status-save"
+                      onclick={() => void onSaveStatusNote()}
+                      disabled={statusNoteSaving}
+                    >
+                      {statusNoteSaving ? 'Mentés…' : 'Megjegyzés mentése'}
+                    </button>
+                  </li>
+                {:else if detail.statusNote}
                   <li>{detail.statusNote}</li>
                 {:else}
                   <li class="op-muted">— nincs megjegyzés —</li>
@@ -336,7 +408,9 @@
             </div>
           </div>
           <div class="op-modal-actions">
-            <button type="button" class="op-del" onclick={onDeleteDetail}>Törlés</button>
+            {#if !isWorker}
+              <button type="button" class="op-del" onclick={onDeleteDetail}>Törlés</button>
+            {/if}
           </div>
         </div>
       </div>
@@ -795,5 +869,43 @@
 
   .op-del:hover {
     background: #fff;
+  }
+
+  .op-status-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #4a5568;
+    margin-bottom: 0.35rem;
+  }
+
+  .op-status-ta {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid #cbd5e0;
+    border-radius: 8px;
+    resize: vertical;
+    min-height: 4.5rem;
+  }
+
+  .op-status-save {
+    margin-top: 0.45rem;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.4rem 0.75rem;
+    border: 1px solid #c6f6d5;
+    border-radius: 8px;
+    background: #f0fff4;
+    color: #276749;
+    cursor: pointer;
+  }
+
+  .op-status-save:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
   }
 </style>

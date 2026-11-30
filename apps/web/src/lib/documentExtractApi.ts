@@ -1,13 +1,10 @@
+import { apiFetch, hasApiBase } from './apiBase'
 import { tesseractRecognizeDataUrl, tesseractRecognizeFile } from './tesseractOcr'
 import {
   tryParseSegmentRowsFromText,
   type SegmentRowData,
 } from './segmentTable'
 import { parseStereoNumber } from './parseStereo70Text'
-
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)
-  ?.replace(/\/$/, '')
-  ?.trim()
 
 export type DocumentExtractMeta = {
   cadastralNo?: string | null
@@ -57,19 +54,19 @@ export async function postDocumentExtract(
   file: File,
   signal?: AbortSignal,
 ): Promise<DocumentExtractApiResponse> {
-  if (!API_BASE) {
+  if (!hasApiBase()) {
     return { ok: false, method: 'none' }
   }
   const form = new FormData()
   form.append('image', file)
-  const r = await fetch(
-    `${API_BASE}/field-geometry/document-extract`,
-    { method: 'POST', body: form, signal },
-  )
-  if (!r.ok) {
+  try {
+    return await apiFetch<DocumentExtractApiResponse>(
+      '/field-geometry/document-extract',
+      { method: 'POST', body: form, signal },
+    )
+  } catch {
     return { ok: false, method: 'none' }
   }
-  return (await r.json()) as DocumentExtractApiResponse
 }
 
 export async function dataUrlToFile(
@@ -95,7 +92,7 @@ export async function extractTextFromImageFilePreferAi(
   meta: DocumentExtractMeta | null
   used: 'gemini' | 'ollama' | 'tesseract' | 'none'
 }> {
-  if (API_BASE) {
+  if (hasApiBase()) {
     const r = await postDocumentExtract(file, signal)
     if (r.ok && r.rows && r.rows.length > 0) {
       return {
@@ -169,7 +166,7 @@ export async function extractTextFromDocumentSlots(
       continue
     }
 
-    if (API_BASE) {
+    if (hasApiBase()) {
       const r = await postDocumentExtract(file, signal)
       if (r.ok && r.rows && r.rows.length > 0) {
         parts.push(rowsToLineText(r.rows))

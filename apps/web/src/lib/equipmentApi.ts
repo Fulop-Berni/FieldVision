@@ -143,7 +143,7 @@ export function validateEquipmentImage(file: File): string | null {
 
 /**
  * The server stores image URLs as relative `/uploads/...` paths.  Resolve them
- * against `VITE_API_URL` so the browser fetches them from the API origin.
+ * against the same origin (embedded API) so the browser loads uploads correctly.
  */
 export function resolveEquipmentImageUrl(
   url: string | null | undefined,

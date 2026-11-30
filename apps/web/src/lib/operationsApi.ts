@@ -1,4 +1,7 @@
 import { apiFetch } from './apiBase'
+import { authStore } from './authStore.svelte'
+import { appendEventBestEffort } from './ledgerClient'
+import { operationToLedgerEvent } from './ledger/eventMapper'
 
 /**
  * Operation type keys are free strings — built-ins live in `builtinTypes.ts`
@@ -85,23 +88,40 @@ export function getOperationFilters(args?: {
   )
 }
 
-export function createOperation(
+export function getOperation(id: string): Promise<OperationSummary> {
+  return apiFetch<OperationSummary>(`/operations/${encodeURIComponent(id)}`)
+}
+
+async function syncOperationToLedger(op: OperationSummary): Promise<void> {
+  const actorId = authStore.user?.id ?? null
+  const record = operationToLedgerEvent(op, actorId)
+  await appendEventBestEffort(record)
+}
+
+export async function createOperation(
   payload: CreateOperationPayload,
 ): Promise<OperationSummary> {
-  return apiFetch<OperationSummary>('/operations', {
+  const created = await apiFetch<OperationSummary>('/operations', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+  void syncOperationToLedger(created)
+  return created
 }
 
-export function updateOperation(
+export async function updateOperation(
   id: string,
   payload: UpdateOperationPayload,
 ): Promise<OperationSummary> {
-  return apiFetch<OperationSummary>(`/operations/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
+  const updated = await apiFetch<OperationSummary>(
+    `/operations/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  )
+  void syncOperationToLedger(updated)
+  return updated
 }
 
 export function deleteOperation(

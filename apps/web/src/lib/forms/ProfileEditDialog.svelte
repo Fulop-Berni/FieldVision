@@ -1,7 +1,7 @@
 <script lang="ts">
   import './formStyles.css'
   import Modal from './Modal.svelte'
-  import { updateMe, type UserRole } from '../authApi'
+  import { roleLabel, updateMe } from '../authApi'
   import { authStore } from '../authStore.svelte'
   import PlacePicker from '../PlacePicker.svelte'
 
@@ -14,14 +14,8 @@
 
   let { open, onClose }: Props = $props()
 
-  const ROLES: { key: UserRole; label: string }[] = [
-    { key: 'owner', label: 'Tulajdonos' },
-    { key: 'maintainer', label: 'Fenntartó' },
-    { key: 'worker', label: 'Dolgozó' },
-  ]
-
   let name = $state('')
-  let role = $state<UserRole>('owner')
+  let roleLabelText = $state('')
   let place = $state<Place>(null)
   let password = $state('')
   let busy = $state(false)
@@ -32,7 +26,7 @@
     const u = authStore.user
     if (!u) return
     name = u.name
-    role = u.role
+    roleLabelText = roleLabel(u.role)
     place =
       u.placeLat !== null && u.placeLng !== null
         ? { label: u.placeLabel ?? '', lat: u.placeLat, lng: u.placeLng }
@@ -54,7 +48,6 @@
     try {
       const updated = await updateMe({
         name: name.trim(),
-        role,
         placeLabel: place?.label ?? null,
         placeLat: place?.lat ?? null,
         placeLng: place?.lng ?? null,
@@ -83,20 +76,8 @@
 
     <div class="fv-form-row">
       <span>Szerep</span>
-      <div class="pe-role-row" role="radiogroup">
-        {#each ROLES as r (r.key)}
-          <button
-            type="button"
-            class="pe-role"
-            class:pe-role--on={role === r.key}
-            role="radio"
-            aria-checked={role === r.key}
-            onclick={() => (role = r.key)}
-          >
-            {r.label}
-          </button>
-        {/each}
-      </div>
+      <p class="pe-role-readonly">{roleLabelText}</p>
+      <p class="pe-role-hint">A szerep csak meghívással vagy adminisztrátori úton változtatható.</p>
     </div>
 
     <div class="fv-form-row">
@@ -143,21 +124,16 @@
     flex-wrap: wrap;
   }
 
-  .pe-role {
-    font: inherit;
-    font-size: 0.82rem;
+  .pe-role-readonly {
+    margin: 0;
+    font-size: 0.9rem;
     font-weight: 600;
-    padding: 0.4rem 0.85rem;
-    border: 1px solid #e2e8f0;
-    background: #fff;
-    color: #4a5568;
-    border-radius: 999px;
-    cursor: pointer;
+    color: #2d3748;
   }
 
-  .pe-role--on {
-    background: #2d6a4f;
-    color: #fff;
-    border-color: #2d6a4f;
+  .pe-role-hint {
+    margin: 0.25rem 0 0;
+    font-size: 0.75rem;
+    color: #718096;
   }
 </style>

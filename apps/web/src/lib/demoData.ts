@@ -1,6 +1,6 @@
 /**
  * Visual constants and static labels.
- * The original demo tables are gone — all data now flows from Postgres via the NestJS API
+ * The original demo tables are gone — all data now flows from Postgres via `/api/*`
  * (see lib/fieldsApi.ts, equipmentApi.ts, operationsApi.ts, dashboardApi.ts, activityApi.ts, weatherApi.ts).
  */
 

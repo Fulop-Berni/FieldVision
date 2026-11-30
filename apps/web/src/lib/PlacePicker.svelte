@@ -42,6 +42,14 @@
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
+  $effect(() => {
+    const v = value
+    query = v?.label ?? ''
+    if (v && map) {
+      placeMarker(v.lat, v.lng, false)
+    }
+  })
+
   function placeMarker(lat: number, lng: number, fly = true): void {
     if (!map) return
     if (!marker) {

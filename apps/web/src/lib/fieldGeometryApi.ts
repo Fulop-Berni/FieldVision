@@ -1,7 +1,11 @@
 /**
- * Saved fields client: if VITE_API_URL is set, POST/GET against the Nest API and mirror to
- * localStorage; otherwise operate on localStorage only with `local-<uuid>` IDs.
+ * Saved field geometries: Postgres via `/api/field-geometry/...`, with localStorage mirror for map UX.
  */
+
+import { ApiError, apiFetch } from './apiBase'
+import { authStore } from './authStore.svelte'
+import { appendEventBestEffort } from './ledgerClient'
+import { geometryToLedgerEvent } from './ledger/eventMapper'
 
 export type SavedFieldSummary = {
   id: string
@@ -13,11 +17,6 @@ export type SavedFieldSummary = {
 const LS_KEY = 'fieldvision_saved_fields_v1'
 const LS_ACTIVE_MAP_FIELD_KEY = 'fieldvision_map_active_field_id_v1'
 const SS_MAP_CLEARED_KEY = 'fieldvision_map_user_cleared_v1'
-
-function baseUrl(): string | null {
-  const b = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')?.trim()
-  return b || null
-}
 
 function localList(): SavedFieldSummary[] {
   try {
@@ -72,25 +71,16 @@ function mergeSavedLists(
 
 export async function listSavedFields(): Promise<SavedFieldSummary[]> {
   const localRows = localList()
-  const api = baseUrl()
-  if (!api) {
-    return sortSavedDesc(localRows)
-  }
   try {
-    const r = await fetch(`${api}/field-geometry/stereo70`)
-    if (!r.ok) throw new Error(`API ${r.status}`)
-    const raw = (await r.json()) as unknown
-    const rows = Array.isArray(raw) ? raw : []
-    const apiRows = rows.map((row) =>
-      mapStereo70Row(
-        row as {
-          id: string
-          createdAt: string
-          geometryJson: [number, number][][]
-          metadata?: Record<string, unknown> | null
-        },
-      ),
-    )
+    const rows = await apiFetch<
+      Array<{
+        id: string
+        createdAt: string
+        geometryJson: [number, number][][]
+        metadata?: Record<string, unknown> | null
+      }>
+    >('/field-geometry/stereo70')
+    const apiRows = rows.map((row) => mapStereo70Row(row))
     return mergeSavedLists(apiRows, localRows)
   } catch {
     return sortSavedDesc(localRows)
@@ -99,24 +89,17 @@ export async function listSavedFields(): Promise<SavedFieldSummary[]> {
 
 export async function getSavedField(id: string): Promise<SavedFieldSummary | null> {
   const localHit = localList().find((x) => x.id === id) ?? null
-  const api = baseUrl()
-  if (api) {
-    try {
-      const r = await fetch(`${api}/field-geometry/stereo70/${encodeURIComponent(id)}`)
-      if (r.status === 404) return localHit
-      if (!r.ok) throw new Error(`API ${r.status}`)
-      const row = (await r.json()) as {
-        id: string
-        createdAt: string
-        geometryJson: [number, number][][]
-        metadata?: Record<string, unknown> | null
-      }
-      return mapStereo70Row(row)
-    } catch {
-      return localHit
-    }
+  try {
+    const row = await apiFetch<{
+      id: string
+      createdAt: string
+      geometryJson: [number, number][][]
+      metadata?: Record<string, unknown> | null
+    }>(`/field-geometry/stereo70/${encodeURIComponent(id)}`)
+    return mapStereo70Row(row)
+  } catch {
+    return localHit
   }
-  return localHit
 }
 
 export async function saveField(params: {
@@ -125,67 +108,58 @@ export async function saveField(params: {
   sourceText?: string
   metadata?: Record<string, unknown>
 }): Promise<SavedFieldSummary> {
-  const api = baseUrl()
   const name = params.name.trim() || 'Elmentett föld'
   const mergedMeta: Record<string, unknown> = { ...(params.metadata ?? {}), name }
-  if (api) {
-    const r = await fetch(`${api}/field-geometry/stereo70`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        rings: params.rings,
-        sourceText: params.sourceText ?? null,
-        metadata: mergedMeta,
-      }),
-    })
-    if (!r.ok) {
-      const t = await r.text().catch(() => '')
-      throw new Error(t.slice(0, 200) || `Mentés sikertelen (${r.status})`)
-    }
-    const row = (await r.json()) as {
-      id: string
-      createdAt: string
-      geometryJson: [number, number][][]
-      metadata?: Record<string, unknown> | null
-    }
-    const entry: SavedFieldSummary = {
-      id: row.id,
-      name: String(row.metadata?.name ?? name),
-      createdAt:
-        typeof row.createdAt === 'string'
-          ? row.createdAt
-          : new Date(row.createdAt).toISOString(),
-      rings: row.geometryJson,
-    }
-    localSave(entry)
-    return entry
-  }
-  const id = `local-${crypto.randomUUID?.() ?? String(Date.now())}`
+  const row = await apiFetch<{
+    id: string
+    createdAt: string
+    geometryJson: [number, number][][]
+    metadata?: Record<string, unknown> | null
+  }>('/field-geometry/stereo70', {
+    method: 'POST',
+    body: JSON.stringify({
+      rings: params.rings,
+      sourceText: params.sourceText ?? null,
+      metadata: mergedMeta,
+    }),
+  })
   const entry: SavedFieldSummary = {
-    id,
-    name,
-    createdAt: new Date().toISOString(),
-    rings: params.rings,
+    id: row.id,
+    name: String(row.metadata?.name ?? name),
+    createdAt:
+      typeof row.createdAt === 'string'
+        ? row.createdAt
+        : new Date(row.createdAt).toISOString(),
+    rings: row.geometryJson,
   }
   localSave(entry)
+  const actorId = authStore.user?.id ?? null
+  void appendEventBestEffort(
+    geometryToLedgerEvent(entry, actorId, {
+      sourceText: params.sourceText,
+    }),
+  )
   return entry
 }
 
 export async function deleteSavedField(id: string): Promise<void> {
-  const api = baseUrl()
-  if (api) {
-    const r = await fetch(`${api}/field-geometry/stereo70/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    })
-    if (!r.ok && r.status !== 404) throw new Error(`Törlés sikertelen (${r.status})`)
+  try {
+    await apiFetch<{ deleted: true; id: string }>(
+      `/field-geometry/stereo70/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    )
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return
+    throw e
   }
   const next = localList().filter((x) => x.id !== id)
   localStorage.setItem(LS_KEY, JSON.stringify(next))
   if (getActiveMapFieldId() === id) setActiveMapFieldId(null)
 }
 
+/** @deprecated Same-origin API always available; kept for call-site compatibility. */
 export function hasSaveBackend(): boolean {
-  return Boolean(baseUrl())
+  return true
 }
 
 export function getActiveMapFieldId(): string | null {

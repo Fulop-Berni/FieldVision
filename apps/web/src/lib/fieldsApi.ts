@@ -1,4 +1,7 @@
 import { apiFetch } from './apiBase'
+import { authStore } from './authStore.svelte'
+import { appendEventBestEffort } from './ledgerClient'
+import { fieldDetailToLedgerEvent } from './ledger/eventMapper'
 
 export type Wgs84GeoJson =
   | { type: 'Polygon'; coordinates: [number, number][][] }
@@ -83,21 +86,49 @@ export function getField(id: string): Promise<FieldDetail> {
   return apiFetch<FieldDetail>(`/fields/${encodeURIComponent(id)}`)
 }
 
-export function createField(payload: CreateFieldPayload): Promise<FieldDetail> {
-  return apiFetch<FieldDetail>('/fields', {
+async function syncFieldToLedger(
+  field: FieldDetail,
+  action: 'create' | 'update',
+  linkedGeometryId?: string | null,
+): Promise<void> {
+  const actorId = authStore.user?.id ?? null
+  const record = fieldDetailToLedgerEvent(
+    field,
+    actorId,
+    action,
+    linkedGeometryId ?? field.geometry?.id ?? null,
+  )
+  await appendEventBestEffort(record)
+}
+
+export async function createField(
+  payload: CreateFieldPayload,
+): Promise<FieldDetail> {
+  const created = await apiFetch<FieldDetail>('/fields', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+  void syncFieldToLedger(created, 'create', payload.geometryInputId)
+  return created
 }
 
-export function updateField(
+export async function updateField(
   id: string,
   payload: UpdateFieldPayload,
 ): Promise<FieldDetail> {
-  return apiFetch<FieldDetail>(`/fields/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
+  const updated = await apiFetch<FieldDetail>(
+    `/fields/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  )
+  void syncFieldToLedger(
+    updated,
+    'update',
+    payload.geometryInputId ?? updated.geometry?.id,
+  )
+  return updated
 }
 
 export function deleteField(id: string): Promise<{ deleted: true; id: string }> {

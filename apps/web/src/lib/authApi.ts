@@ -31,7 +31,6 @@ export type LoginPayload = { email: string; password: string }
 
 export type UpdateProfilePayload = Partial<{
   name: string
-  role: UserRole
   placeLabel: string | null
   placeLat: number | null
   placeLng: number | null

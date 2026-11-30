@@ -12,6 +12,7 @@
     wasMapSessionCleared,
   } from './fieldGeometryApi'
   import type { SavedFieldSummary } from './fieldGeometryApi'
+  import { hasApiBase } from './apiBase'
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
   import './forms/formStyles.css'
@@ -122,11 +123,27 @@
 431686.918 544556.046
 431548.951 544692.074`
 
-  const hasBackendForAi = Boolean(
-    (import.meta.env.VITE_API_URL as string | undefined)?.toString().trim(),
-  )
+  const hasBackendForAi = hasApiBase()
 
   type ParcelBlock = { id: string; rows: SegmentRowData[]; photoDataUrls: [string | null, string | null] }
+
+  function isParcelBlockEmpty(block: ParcelBlock): boolean {
+    const r = segmentRowsToRing(block.rows)
+    return !r.ok && r.message === 'Adj meg legalább egy kitöltött szegmens sort.'
+  }
+
+  function freshEmptyParcelBlock(): ParcelBlock {
+    return {
+      id: newParcelId(),
+      rows: [
+        createEmptySegmentRow(),
+        createEmptySegmentRow(),
+        createEmptySegmentRow(),
+        createEmptySegmentRow(),
+      ],
+      photoDataUrls: [null, null],
+    }
+  }
 
   function newParcelId(): string {
     return `p-${Math.random().toString(36).slice(2, 11)}`
@@ -319,7 +336,7 @@
     addMethodMenuOpen = false
   }
 
-  /** Import mode: images selected by the user; OCR only fires on the "Tábla kiolvasása" button. */
+  /** Import mode: images selected by the user; OCR only fires on the parcel read button. */
   let pendingImportImages = $state<{ file: File; url: string }[]>([])
   let extractedMeta = $state<DocumentExtractMeta | null>(null)
   type ExtractUsed = ExtractMultiImagesResult['used']
@@ -1078,6 +1095,9 @@
 
   function goToMapDraw(): void {
     error = null
+    if (parcelBlocks.every(isParcelBlockEmpty)) {
+      parcelBlocks = [freshEmptyParcelBlock()]
+    }
     drawActive = true
     drawMapPan = false
     drawLatLngs = []
@@ -1129,7 +1149,16 @@
       error = 'A poligon nem alakítható táblázattá.'
       return
     }
-    parcelBlocks = [...parcelBlocks, { id: newParcelId(), rows, photoDataUrls: [null, null] }]
+    const newBlock: ParcelBlock = {
+      id: newParcelId(),
+      rows,
+      photoDataUrls: [null, null],
+    }
+    if (parcelBlocks.length === 1 && isParcelBlockEmpty(parcelBlocks[0]!)) {
+      parcelBlocks = [newBlock]
+    } else {
+      parcelBlocks = [...parcelBlocks.filter((b) => !isParcelBlockEmpty(b)), newBlock]
+    }
     coordSubMode = 'table'
     inputMode = 'coords'
     cancelDraw()

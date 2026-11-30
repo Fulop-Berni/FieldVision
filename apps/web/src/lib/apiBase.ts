@@ -10,24 +10,26 @@ export class ApiError extends Error {
   }
 }
 
+/** Optional override (e.g. split dev). Default: same origin (native SvelteKit `/api`). */
 export function apiBase(): string {
   const b = (import.meta.env.VITE_API_URL as string | undefined)
     ?.replace(/\/$/, '')
     ?.trim()
-  if (!b) {
-    throw new Error(
-      'Hiányzik a VITE_API_URL környezeti változó — futtasd a NestJS API-t és állítsd be (pl. http://localhost:3000).',
-    )
-  }
-  return b
+  return b ?? ''
 }
 
 export function hasApiBase(): boolean {
-  const b = (import.meta.env.VITE_API_URL as string | undefined)?.trim()
-  return Boolean(b)
+  return true
+}
+
+function apiPath(path: string): string {
+  if (path.startsWith('/api/') || path === '/api') return path
+  const p = path.startsWith('/') ? path : `/${path}`
+  return `/api${p}`
 }
 
 function readToken(): string | null {
+  if (typeof localStorage === 'undefined') return null
   try {
     return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
   } catch {
@@ -39,7 +41,7 @@ export async function apiFetch<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const url = `${apiBase()}${path}`
+  const url = `${apiBase()}${apiPath(path)}`
   const token = readToken()
   const isFormData =
     typeof FormData !== 'undefined' && init?.body instanceof FormData

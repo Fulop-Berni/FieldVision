@@ -46,6 +46,7 @@
     | 'fields'
     | 'machinery'
     | 'operations'
+    | 'ledger'
     | 'workers'
     | 'tipusok'
 
@@ -54,6 +55,7 @@
     if (path.startsWith('/fields')) return 'fields'
     if (path.startsWith('/machinery')) return 'machinery'
     if (path.startsWith('/operations')) return 'operations'
+    if (path.startsWith('/ledger')) return 'ledger'
     if (path.startsWith('/workers')) return 'workers'
     if (path.startsWith('/tipusok')) return 'tipusok'
     return 'dashboard'
@@ -67,6 +69,12 @@
       { id: 'fields', href: '/fields', label: 'Területek', icon: '▣' },
       { id: 'machinery', href: '/machinery', label: 'Géppark', icon: '⚙' },
       { id: 'operations', href: '/operations', label: 'Műveletek', icon: '☷' },
+      {
+        id: 'ledger',
+        href: '/ledger',
+        label: 'Kripto napló',
+        icon: '⛓',
+      },
     ]
     if (authStore.user?.role === 'owner') {
       base.push({
@@ -121,7 +129,18 @@
 </script>
 
 {#if isMap}
-  {@render children()}
+  <div class="fv-map-shell">
+    <header class="fv-map-top" aria-label="Gyors navigáció">
+      <a href="/" class="fv-map-back">← Kezdőlap</a>
+      <a href="/notifications" class="fv-icon-btn fv-map-bell" aria-label="Értesítések">
+        <span class="fv-bell">🔔</span>
+        {#if unreadCount > 0}
+          <span class="fv-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>
+        {/if}
+      </a>
+    </header>
+    {@render children()}
+  </div>
 {:else}
   <div class="fv-app">
     <aside class="fv-side" aria-label="Főmenü">
@@ -602,5 +621,48 @@
 
   .fv-profile-menu-item--danger:hover {
     background: #fff5f5;
+  }
+
+  .fv-map-shell {
+    position: relative;
+    min-height: 100vh;
+  }
+
+  .fv-map-top {
+    position: fixed;
+    top: 0.65rem;
+    right: 0.65rem;
+    left: 0.65rem;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+
+  .fv-map-top > * {
+    pointer-events: auto;
+  }
+
+  .fv-map-back {
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 0.4rem 0.7rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #e2e8f0;
+    color: #2d3748;
+    text-decoration: none;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+
+  .fv-map-back:hover {
+    background: #fff;
+  }
+
+  .fv-map-bell {
+    margin-left: auto;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   }
 </style>

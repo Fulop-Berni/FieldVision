@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import {
+    getUnreadCount,
     listNotifications,
     markRead,
     markAllRead,
@@ -8,6 +9,7 @@
   } from '$lib/notificationsApi'
 
   let items = $state<NotificationItem[]>([])
+  let totalUnread = $state(0)
   let loading = $state(true)
   let err = $state<string | null>(null)
   let busyId = $state<string | null>(null)
@@ -17,7 +19,9 @@
     loading = true
     err = null
     try {
-      items = await listNotifications(50)
+      const [list, unread] = await Promise.all([listNotifications(50), getUnreadCount()])
+      items = list
+      totalUnread = unread.count
     } catch (e) {
       err = (e as Error).message
     } finally {
@@ -30,11 +34,12 @@
   })
 
   async function onMarkRead(n: NotificationItem): Promise<void> {
-    if (n.read || busyId) return
+    if (n.read || busyId === n.id) return
     busyId = n.id
     try {
       const updated = await markRead(n.id)
       items = items.map((x) => (x.id === n.id ? updated : x))
+      if (totalUnread > 0) totalUnread -= 1
     } catch (e) {
       err = (e as Error).message
     } finally {
@@ -48,6 +53,7 @@
     err = null
     try {
       await markAllRead()
+      totalUnread = 0
       await refresh()
     } catch (e) {
       err = (e as Error).message
@@ -70,7 +76,7 @@
     }
   }
 
-  const unreadCount = $derived(items.filter((x) => !x.read).length)
+  const unreadCount = $derived(totalUnread)
 </script>
 
 <div class="nf">
@@ -110,7 +116,7 @@
             <p class="nf-row-meta">
               {fmtDate(n.createdAt)} · {n.kind}
               {#if n.relatedOperationId}
-                · <a href="/operations">művelet megnyitása →</a>
+                · <a href="/operations?highlight={encodeURIComponent(n.relatedOperationId)}">művelet megnyitása →</a>
               {/if}
             </p>
           </div>

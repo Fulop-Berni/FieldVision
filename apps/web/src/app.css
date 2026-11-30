@@ -322,7 +322,7 @@ a:hover {
   min-height: min(52vh, 520px);
 }
 
-/* Közös gombok — Minden oldal (pl. Mentések) egységes mezőgazdasági stílust kap */
+/* Shared buttons — consistent agri styling on pages (e.g. saved fields). */
 .btn {
   display: inline-flex;
   align-items: center;
