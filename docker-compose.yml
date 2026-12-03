@@ -15,6 +15,16 @@ services:
       timeout: 5s
       retries: 5
 
+  adminer:
+    image: adminer:4
+    ports:
+      - '${ADMINER_PORT:-8081}:8080'
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on:
+      db:
+        condition: service_healthy
+
   web:
     build:
       context: ./apps/web
@@ -29,6 +39,8 @@ services:
       DATABASE_NAME: ${DATABASE_NAME:-fieldvision}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-fieldvision-dev}
       AUTH_JWT_EXPIRES_IN: ${AUTH_JWT_EXPIRES_IN:-7d}
+      LEDGER_URL: http://ledger:8000
+      LEDGER_MASTER_PASSWORD: ${LEDGER_MASTER_PASSWORD:-demo-pass}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       OLLAMA_URL: ${OLLAMA_URL:-}

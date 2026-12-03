@@ -10,7 +10,7 @@ Python service (FastAPI) that stores agricultural supply-chain events with **Arg
 | Map `saveField` (Stereo70) | `field` | `geometry_stereo70_rings`, optional `source_text` |
 | Fields create/update | `field` | `size_ha`, `farm_name`, `yield_est`, `soil`, `linked_geometry_id` |
 
-Unlock on `/ledger` before saving so the web client sends `POST /events` with `X-Ledger-Token`.
+With `LEDGER_MASTER_PASSWORD` on the SvelteKit server, login triggers `POST /api/ledger/unlock` and the browser gets a ledger token automatically. Otherwise unlock on `/ledger` before saving so the web client sends `POST /events` with `X-Ledger-Token`.
 
 **Demo flow:** draw/save parcel on map → create field in wizard → two chain blocks; `GET /chain/verify` with unlocked session checks AEAD on coordinates.
 

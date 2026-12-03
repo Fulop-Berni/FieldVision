@@ -81,6 +81,8 @@
       auditálható másolatához. A FieldVision API mellett futó Python szolgáltatás.
     </p>
     <p class="fv-ledger-hint">
+      Bejelentkezés után a napló általában automatikusan feloldódik (szerveren
+      tárolt gazdasági kulcs). Ha nincs beállítva, kézi jelszó kell (pl. demo-pass).
       Eseményazonosítók: geometria mentés ID (térkép / geoportal), terület ID
       (/fields lista), művelet ID (/operations). A térképes varázsló két blokkot
       is írhat (határ, majd terület rekord).
@@ -95,8 +97,8 @@
     <h2>Napló feloldása</h2>
     {#if unlocked}
       <p class="fv-ledger-ok">
-        Munkamenet aktív — új műveletek, mezők és geometria mentések automatikusan
-        naplózódnak.
+        Munkamenet aktív (bejelentkezéskor automatikus, vagy kézi feloldás) — új
+        műveletek, mezők és geometria mentések automatikusan naplózódnak.
       </p>
       <button type="button" class="fv-ledger-btn fv-ledger-btn--ghost" onclick={onLogoutLedger}>
         Munkamenet törlése

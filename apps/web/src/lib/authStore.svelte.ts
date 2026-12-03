@@ -1,5 +1,7 @@
 import { AUTH_TOKEN_STORAGE_KEY, ApiError } from './apiBase'
 import { me, type AuthUser } from './authApi'
+import { ledgerUnlockStore } from './ledger/unlockStore.svelte'
+import { syncLedgerSessionFromServer } from './ledgerSession'
 
 type State = {
   user: AuthUser | null
@@ -49,6 +51,7 @@ export const authStore = {
       state.token = stored
       try {
         state.user = await me()
+        void syncLedgerSessionFromServer()
       } catch (e) {
         // Token invalid / expired — clear it.
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
@@ -67,6 +70,7 @@ export const authStore = {
     state.token = session.token
     state.user = session.user
     writeStoredToken(session.token)
+    void syncLedgerSessionFromServer()
   },
   setUser(user: AuthUser): void {
     state.user = user
@@ -75,5 +79,6 @@ export const authStore = {
     state.token = null
     state.user = null
     writeStoredToken(null)
+    ledgerUnlockStore.clear()
   },
 }
